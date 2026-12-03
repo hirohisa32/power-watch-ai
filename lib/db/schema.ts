@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { FilmContinuity } from "@/lib/storyboard/film-continuity";
 import {
   boolean,
   check,
@@ -277,6 +278,7 @@ export const scenes = pgTable(
     subtitle: text("subtitle").notNull(),
     visualIntent: text("visual_intent"),
     visualSubject: text("visual_subject"),
+    filmContinuity: jsonb("film_continuity").$type<FilmContinuity>(),
     historicalPeriod: text("historical_period"),
     characterId: text("character_id"),
     productPhotoId: uuid("product_photo_id").references(() => assets.id, {

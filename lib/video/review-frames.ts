@@ -9,6 +9,24 @@ const run = promisify(execFile);
 export const reviewFrameKey = (videoKey: string, index: number) =>
   `${videoKey}.review-${index}.jpg`;
 
+export async function extractFilmEndpoint(bytes: Uint8Array, usedDuration: number) {
+  const folder = await mkdtemp(path.join(tmpdir(), "watch-film-endpoint-"));
+  const source = path.join(folder, "source.mp4");
+  const target = path.join(folder, "endpoint.jpg");
+  const executable =
+    process.env.FFMPEG_PATH || path.join(process.cwd(), ".vercel-build-assets", "ffmpeg");
+  try {
+    await writeFile(source, bytes);
+    await run(executable, [
+      "-nostdin", "-v", "error", "-ss", Math.max(0, usedDuration - 0.084).toFixed(3), "-i", source,
+      "-frames:v", "1", "-vf", "scale=720:-2", "-q:v", "3", target,
+    ], { timeout: 25_000, windowsHide: true });
+    return await readFile(target);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 export async function extractReviewFrames(bytes: Uint8Array, requestedDuration: number) {
   const folder = await mkdtemp(path.join(tmpdir(), "watch-review-"));
   const source = path.join(folder, "source.mp4");

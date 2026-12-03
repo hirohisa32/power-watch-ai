@@ -1,3 +1,5 @@
+import { filmKeyframeDirection, type FilmContinuity } from "@/lib/storyboard/film-continuity";
+
 type KeyframeScene = {
   order: number;
   preset: string;
@@ -12,6 +14,7 @@ type KeyframeScene = {
   location: string | null;
   historicalPeriod?: string | null;
   characterId?: string | null;
+  filmContinuity?: FilmContinuity | null;
 };
 
 type ProjectStoryContext = {
@@ -63,7 +66,7 @@ export const CHARACTER_BIBLES = {
     "same British luxury jeweller, age 54, composed expression, swept dark-grey hair, clean-shaven, charcoal three-piece 1970s suit, white shirt, muted burgundy tie, medium build, closed mouth",
 } as const;
 
-export type CharacterKey = keyof typeof CHARACTER_BIBLES;
+export type CharacterKey = keyof typeof CHARACTER_BIBLES | `film:${string}`;
 
 function isGoldKhanjarStory(project: ProjectStoryContext) {
   return /gold\s*khanjar|khanjar|カンジャル|オマーン|oman/iu.test(
@@ -74,9 +77,12 @@ function isGoldKhanjarStory(project: ProjectStoryContext) {
 export function characterBibleForProject(
   characterKey: CharacterKey,
   project: ProjectStoryContext,
-  scene?: Pick<KeyframeScene, "location" | "year" | "historicalPeriod">,
+  scene?: Pick<KeyframeScene, "location" | "year" | "historicalPeriod" | "filmContinuity">,
 ) {
-  if (isGoldKhanjarStory(project)) return CHARACTER_BIBLES[characterKey];
+  if (characterKey.startsWith("film:") && scene?.filmContinuity?.characterLook)
+    return scene.filmContinuity.characterLook;
+  if ((characterKey === "CHAR_01" || characterKey === "CHAR_02") && isGoldKhanjarStory(project))
+    return CHARACTER_BIBLES[characterKey];
   const era =
     scene?.historicalPeriod ||
     scene?.year ||
@@ -89,8 +95,11 @@ export function characterBibleForProject(
 
 export function characterKeyForScene(
   scene: Pick<KeyframeScene, "preset" | "title" | "visualDescription"> &
-    Partial<Pick<KeyframeScene, "visualPrompt" | "characterId">>,
-) {
+    Partial<Pick<KeyframeScene, "visualPrompt" | "characterId" | "filmContinuity">>,
+): CharacterKey | null {
+  if (scene.filmContinuity) {
+    return scene.characterId && scene.filmContinuity.characterLook ? `film:${scene.characterId}` : null;
+  }
   const value = `${scene.title} ${scene.visualDescription}`.toLowerCase();
   if (/(anonymous|unidentified|back view|rear view|無名|匿名|後ろ姿|顔を見せない)/iu.test(value))
     return null;
@@ -109,7 +118,7 @@ export function characterKeyForScene(
 export function buildCharacterReferencePrompt(
   characterKey: CharacterKey,
   project: ProjectStoryContext = { title: "Gold Khanjar", script: "Oman Gold Khanjar" },
-  scene?: Pick<KeyframeScene, "location" | "year" | "historicalPeriod">,
+  scene?: Pick<KeyframeScene, "location" | "year" | "historicalPeriod" | "filmContinuity">,
   style: "animation" | "cinematic_real" = "animation",
 ) {
   return [
@@ -145,6 +154,10 @@ export function buildAnimationKeyframePrompt(
     `Story scene ${scene.order}: ${scene.title}`,
     sceneDirection(scene.visualDescription),
     sceneDirection(scene.visualPrompt),
+    filmKeyframeDirection(scene.filmContinuity),
+    scene.filmContinuity?.entryMode === "continuous"
+      ? "Use the supplied preceding shot's approved last frame for pose, gaze, screen position, camera axis and light continuity."
+      : "",
     style === "animation" ? "Interpret the shot and lighting notes as painting composition only. All subjects and backgrounds remain visibly drawn in ink and matte gouache; never simulate live-action footage." : "",
     `Camera: ${sceneDirection(scene.camera)}; shot: ${sceneDirection(scene.shotType)}; lighting: ${sceneDirection(scene.lighting)}; palette: ${sceneDirection(scene.colorMood)}`,
     scene.year ? `Era: ${scene.year}` : "",

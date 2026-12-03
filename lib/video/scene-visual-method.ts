@@ -1,3 +1,5 @@
+import type { FilmContinuity } from "@/lib/storyboard/film-continuity";
+
 export type EditorialMotionProfile = "establishing" | "detail";
 export type SceneVisualMethod = "product_photo" | "editorial_establishing" | "editorial_detail" | "runway";
 
@@ -7,6 +9,7 @@ export type SceneVisualContext = {
   title?: string;
   visualDescription?: string;
   visualPrompt?: string;
+  filmContinuity?: FilmContinuity | null;
 };
 
 export const EDITORIAL_MOTION_PROVIDER = "internal-editorial-motion";
@@ -28,6 +31,10 @@ export function sceneVisualMethod(
 ): SceneVisualMethod {
   if (scene.watchReference) return "product_photo";
   if (style !== "animation") return "runway";
+  const intent = scene.filmContinuity?.motionIntent;
+  if (intent === "subject_action") return "runway";
+  if (intent === "establishing") return "editorial_establishing";
+  if (intent === "detail") return "editorial_detail";
   if (scene.preset === "HistoricalCharacter") return "runway";
 
   const visual = [scene.title, scene.visualDescription, scene.visualPrompt].filter(Boolean).join(" ");

@@ -1,7 +1,7 @@
 import "server-only";
 import OpenAI from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
-import { storyboardOutputSchema, type StoryboardOutput } from "@/lib/storyboard/schema";
+import { filmDirectorOutputSchema, type StoryboardOutput } from "@/lib/storyboard/schema";
 
 export type StoryboardDirectorInput = {
   system: string;
@@ -62,7 +62,7 @@ export class OpenAIStoryboardDirector implements StoryboardDirector {
               { role: "developer", content: input.system },
               { role: "user", content: input.user },
             ],
-            text: { format: zodTextFormat(storyboardOutputSchema, "watch_storyboard") },
+            text: { format: zodTextFormat(filmDirectorOutputSchema, "watch_storyboard") },
             max_output_tokens: 16_000,
           },
           { signal: AbortSignal.timeout(65_000) },

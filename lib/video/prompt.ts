@@ -1,4 +1,5 @@
 import { illustrationSceneDirection } from "../image/prompt";
+import type { FilmContinuity } from "../storyboard/film-continuity";
 
 export type VideoPromptScene = {
   preset?: string;
@@ -15,6 +16,7 @@ export type VideoPromptScene = {
   watchReference: boolean;
   preferredAssetLabels: string[];
   referenceAvailable?: boolean;
+  filmContinuity?: FilmContinuity | null;
 };
 
 const QUALITY_BY_PRESET: Record<string, string> = {
@@ -59,6 +61,9 @@ export function buildVideoPrompt(
     regenerationInstruction ? `Revision instruction: ${short(sceneDirection(regenerationInstruction), 100)}` : "",
     presetQuality,
     styleDirection,
+    scene.filmContinuity && !scene.watchReference
+      ? `Start: ${short(scene.filmContinuity.startsWith, 90)}. Action: ${short(scene.filmContinuity.action, 120)}. End: ${short(scene.filmContinuity.endsWith, 90)}. Emotion: ${short(scene.filmContinuity.emotionIn, 40)} to ${short(scene.filmContinuity.emotionOut, 40)}.`
+      : "",
     `Camera: ${short(sceneDirection(scene.camera), 40)}; shot: ${short(sceneDirection(scene.shotType), 40)}; light: ${short(sceneDirection(scene.lighting), 40)}; motion: ${short(sceneDirection(scene.motion), 40)}; color: ${short(sceneDirection(scene.colorMood), 40)}; ${scene.duration} seconds.`,
     scene.transition ? `End transition: ${short(scene.transition, 48)}.` : "",
     scene.preset === "HistoricalCharacter"

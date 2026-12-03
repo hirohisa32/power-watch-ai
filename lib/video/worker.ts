@@ -35,7 +35,7 @@ import { RunwayVideoProvider } from "./runway";
 import { VideoProviderError, type VideoProvider } from "./types";
 import { PRODUCT_EVIDENCE_PROVIDER, renderProductPhotoMotion } from "./product-photo";
 import { approvedIllustrationImage, ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
-import { extractReviewFrames, reviewFrameKey } from "./review-frames";
+import { extractFilmEndpoint, extractReviewFrames, reviewFrameKey } from "./review-frames";
 import { renderEditorialMotion } from "./editorial-motion";
 import { EDITORIAL_MOTION_PROVIDER, editorialMotionProfile, type EditorialMotionProfile } from "./scene-visual-method";
 
@@ -590,6 +590,29 @@ async function ensureAnimationKeyframe(
   const styleReference = context.project.style === "animation"
     ? await createIllustrationStyleReference(context.scene)
     : null;
+  let precedingFrame: ImageReference | undefined;
+  if (context.scene.filmContinuity?.entryMode === "continuous") {
+    const [previous] = await db.select({
+      scene: scenes, generation: videoGenerations,
+    }).from(scenes).innerJoin(videoGenerations, eq(videoGenerations.id, scenes.selectedGenerationId))
+      .where(and(
+        eq(scenes.storyboardId, context.scene.storyboardId),
+        eq(scenes.projectId, context.project.id),
+        eq(scenes.order, context.scene.order - 1),
+        eq(videoGenerations.status, "completed"),
+      )).limit(1);
+    if (!previous?.generation.outputObjectKey || previous.scene.watchReference ||
+      !context.scene.filmContinuity.incomingCue ||
+      previous.scene.filmContinuity?.outgoingCue !== context.scene.filmContinuity.incomingCue ||
+      (context.project.style === "animation" && previous.generation.pipelineStage !== ILLUSTRATION_STAGE.videoApproved))
+      throw new Error("連続カットの前シーンを確定し、接続の合図を確認してください");
+    const bytes = await extractFilmEndpoint(
+      await readPrivateObject(previous.generation.outputObjectKey),
+      previous.scene.duration,
+    );
+    precedingFrame = { bytes, mimeType: "image/jpeg", name: "approved-preceding-shot-endpoint.jpg" };
+    referenceObjectKeys.push(previous.generation.outputObjectKey);
+  }
   if (characterKey) {
     const characterPrompt = buildCharacterReferencePrompt(characterKey,
       { title: context.project.title, script: context.project.script }, context.scene, context.project.style);
@@ -602,7 +625,9 @@ async function ensureAnimationKeyframe(
           eq(imageGenerationAudits.projectId, row.job.projectId),
           eq(imageGenerationAudits.purpose, "character_reference"),
           eq(imageGenerationAudits.characterKey, characterKey),
-          like(imageGenerationAudits.prompt, `${stylePrefix}%`),
+          characterKey.startsWith("film:")
+            ? eq(imageGenerationAudits.prompt, characterPrompt)
+            : like(imageGenerationAudits.prompt, `${stylePrefix}%`),
           eq(imageGenerationAudits.status, "completed"),
         ),
       )
@@ -624,6 +649,7 @@ async function ensureAnimationKeyframe(
       referenceObjectKeys.push(character.outputObjectKey);
     }
   }
+  if (precedingFrame) references.push(precedingFrame);
   if (styleReference) {
     references.push(styleReference.reference);
     referenceObjectKeys.push(styleReference.id);

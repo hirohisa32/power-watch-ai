@@ -4,6 +4,7 @@ import { sceneDurationRule } from "@/lib/storyboard/styles/epoca-story";
 import { evaluateVisualRelevance } from "@/lib/storyboard/visual-relevance";
 import { planProductPhotoUsage, PRODUCT_PHOTO_ROLES } from "@/lib/storyboard/product-photo-planner";
 import { STORY_PHASES } from "@/lib/storyboard/story-quality";
+import { filmContinuityIssues, filmContinuitySchema } from "@/lib/storyboard/film-continuity";
 
 function normalizeSystemAssetPreset(preset: (typeof PRESET_NAMES)[number]) {
   if (preset === "Ending") return "ProductHero" as const;
@@ -19,6 +20,7 @@ export const storyboardSceneSchema = z
     // Backward-compatible default for persisted/fixture storyboards created before the
     // six-phase Reel structure. New Production prompts always provide an explicit phase.
     storyPhase: z.enum(STORY_PHASES).default("context"),
+    filmContinuity: filmContinuitySchema.nullable().optional(),
     duration: z.number().int().min(3).max(8),
     narration: z.string().trim().min(1).max(1200),
     narrationSegmentId: z.string().trim().min(1).max(80),
@@ -58,6 +60,10 @@ export const storyboardOutputSchema = z
   .object({ scenes: z.array(storyboardSceneSchema).min(8).max(30) })
   .strict();
 
+export const filmDirectorOutputSchema = z
+  .object({ scenes: z.array(storyboardSceneSchema.extend({ filmContinuity: filmContinuitySchema })).min(8).max(30) })
+  .strict();
+
 export const editableSceneSchema = storyboardSceneSchema
   .omit({ sceneNumber: true })
   .partial({
@@ -78,6 +84,7 @@ export type StoryboardOutput = z.infer<typeof storyboardOutputSchema>;
 export type StoryboardValidationCode =
   | "invalid_schema"
   | "scene_order"
+  | "film_continuity"
   | "duration_unreachable"
   | "missing_product_scene"
   | "unknown_asset"
@@ -205,7 +212,28 @@ export function normalizeStoryboardReferences(
       preferredAssetLabels.push(availableAssetLabels[0]);
     return { ...scene, preset, watchReference: true, preferredAssetLabels };
   });
-  return { scenes: planProductPhotoUsage(normalized, availableAssetLabels) };
+  const planned = planProductPhotoUsage(normalized, availableAssetLabels);
+  return { scenes: planned.map((scene, index) => {
+    const film = scene.filmContinuity;
+    if (!film) return scene;
+    const productChanged = scene.watchReference !== storyboard.scenes[index].watchReference;
+    const previousIsProduct = planned[index - 1]?.watchReference;
+    if (productChanged) {
+      return { ...scene, filmContinuity: {
+        ...film,
+        entryMode: "editorial_cut",
+        startsWith: scene.visualDescription,
+        endsWith: scene.visualDescription,
+        action: scene.watchReference ? "Reveal the assigned original product photograph" : "Observe the illustrated scene",
+        productRelationship: scene.watchReference ? "Genuine product evidence" : "Story context leading to product evidence",
+        depiction: scene.watchReference ? "product_evidence" : "illustrative",
+        motionIntent: scene.watchReference ? "product_evidence" : "detail",
+      } };
+    }
+    if (film.entryMode === "continuous" && previousIsProduct)
+      return { ...scene, filmContinuity: { ...film, entryMode: "editorial_cut" } };
+    return scene;
+  }) };
 }
 
 export function validateStoryboard(
@@ -220,6 +248,9 @@ export function validateStoryboard(
     if (scene.sceneNumber !== index + 1)
       throw new StoryboardValidationError("Scene番号が連続していません", "scene_order");
   }
+  const continuityIssues = filmContinuityIssues(parsed.data.scenes);
+  if (continuityIssues.length)
+    throw new StoryboardValidationError(continuityIssues.join(" / "), "film_continuity");
   const storyboard = narrationOnlySubtitles(
     normalizeStoryboardReferences(
       rebalanceStoryboardDuration(parsed.data, targetDuration),
