@@ -7,6 +7,7 @@ type Preview = {
   style: "cinematic_real" | "animation";
   illustrationReferencePreview: { src: string; label: string } | null;
   usesIllustrationReference: boolean;
+  sceneVisualMethod: string | null;
   finalDuration: number;
   bodyCount: number;
   targetCount: number;
@@ -25,12 +26,14 @@ export function GenerationConfirmation({
   projectId,
   sceneId,
   step,
+  motionOverride,
   close,
   confirm,
 }: {
   projectId: string;
   sceneId?: string;
   step?: "image" | "video";
+  motionOverride?: "runway";
   close: () => void;
   confirm: (style: Preview["style"]) => void;
 }) {
@@ -40,8 +43,11 @@ export function GenerationConfirmation({
   useEffect(() => {
     dialog.current?.showModal();
     const controller = new AbortController();
-    const query = sceneId ? `?sceneId=${encodeURIComponent(sceneId)}${step ? `&step=${step}` : ""}` : "";
-    fetch(`/api/projects/${projectId}/generation-preview${query}`, {
+    const query = new URLSearchParams();
+    if (sceneId) query.set("sceneId", sceneId);
+    if (step) query.set("step", step);
+    if (motionOverride) query.set("motion", motionOverride);
+    fetch(`/api/projects/${projectId}/generation-preview?${query}`, {
       signal: controller.signal,
       cache: "no-store",
     })
@@ -54,7 +60,7 @@ export function GenerationConfirmation({
         if (!controller.signal.aborted) setError(cause.message);
       });
     return () => controller.abort();
-  }, [projectId, sceneId, step]);
+  }, [projectId, sceneId, step, motionOverride]);
   const canStart =
     preview &&
     (preview.credits === 0 ||
@@ -93,6 +99,12 @@ export function GenerationConfirmation({
             </figcaption>
           </figure>
           <dl>
+            {preview.sceneVisualMethod && (
+              <>
+                <dt>映像化方式</dt>
+                <dd>{preview.sceneVisualMethod}</dd>
+              </>
+            )}
             <dt>完成目標・本編</dt>
             <dd>
               {preview.finalDuration}秒 · {preview.bodyCount}シーン（今回 {preview.targetCount}

@@ -38,10 +38,10 @@ export async function createTechniqueStudyReference() {
 
 const SOURCE = "classic-four-scenes-v1";
 const PANELS = {
-  archive: { image: "archive.png", input: "archive.png", label: "歴史・資料・書斎" },
-  street: { image: "street.png", input: "street.png", label: "街並み・人物・時代背景" },
-  workshop: { image: "workshop.png", input: "workshop.png", label: "職人・工房・技術" },
-  metals: { image: "metals.png", input: "metal-texture.png", label: "金属・素材の描画" },
+  archive: { input: "archive-style.png", label: "歴史・資料・書斎" },
+  street: { input: "street-style.png", label: "街並み・人物・時代背景" },
+  workshop: { input: "workshop-style.png", label: "職人・工房・技術" },
+  metals: { input: "metal-texture.png", label: "金属・素材の描画" },
 } as const;
 const PREVIEW_FILES = new Set<string>(["master.png", ...Object.values(PANELS).map((panel) => panel.input)]);
 
@@ -60,7 +60,7 @@ export function selectIllustrationStylePanel(scene: Scene): keyof typeof PANELS 
     return "workshop";
   if (/街並|街路|歩行者|街角|街の|通り|市街|都市|\bstreetscape\b|\bstreet\b|\bpedestrians?\b|\burban\b/iu.test(content))
     return "street";
-  if (/金属素材|地金|金属板|真鍮|研磨面|\bmetal(?:work|working| texture| swatch| material)\b|\bbrass\b/iu.test(content))
+  if (/金属素材|地金|金属板|金色の反射|真鍮|研磨面|\bplain metal\b|\bmetal(?:work|working| texture| swatch| material)\b|\bbrass\b/iu.test(content))
     return "metals";
   if (/書斎|資料|書簡|史料|書庫|古書|\barchive\b|\blibrary\b|\bmanuscript\b|\bstudy room\b/iu.test(content))
     return "archive";
@@ -90,7 +90,7 @@ export async function createIllustrationStyleReference(scene: Scene) {
   const bytes = await readIllustrationStylePreview(filename);
   if (!bytes) throw new Error("Style reference is not registered");
   return {
-    id: `studio-style:${SOURCE}:${panel}:sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+    id: `studio-style:${SOURCE}:${panel}:technique-only:sha256:${createHash("sha256").update(bytes).digest("hex")}`,
     reference: { bytes, mimeType: "image/png", name: filename },
   };
 }

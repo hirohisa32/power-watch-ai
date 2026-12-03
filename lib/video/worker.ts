@@ -36,6 +36,8 @@ import { VideoProviderError, type VideoProvider } from "./types";
 import { PRODUCT_EVIDENCE_PROVIDER, renderProductPhotoMotion } from "./product-photo";
 import { approvedIllustrationImage, ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
 import { extractReviewFrames, reviewFrameKey } from "./review-frames";
+import { renderEditorialMotion } from "./editorial-motion";
+import { EDITORIAL_MOTION_PROVIDER, editorialMotionProfile, type EditorialMotionProfile } from "./scene-visual-method";
 
 type WorkerDependencies = {
   provider: VideoProvider;
@@ -72,6 +74,7 @@ export async function processVideoJob(
   const imageOnly = row.generation.pipelineStage === ILLUSTRATION_STAGE.imageOnly;
   const illustration = row.style === "animation";
   const maxAttempts = illustration ? 1 : config.maxRetries;
+  const editorial = row.generation.provider === EDITORIAL_MOTION_PROVIDER;
 
   if (row.generation.provider === PRODUCT_EVIDENCE_PROVIDER) {
     await processProductEvidence(row, dependencies);
@@ -96,6 +99,7 @@ export async function processVideoJob(
       return;
     }
     try {
+      if (editorial && !illustration) throw new Error("画風が変更されました。画像を確認してください");
       if (imageOnly) {
         if (!illustration) throw new Error("画風が変更されました。画像を作り直してください");
         const keyframe = await ensureAnimationKeyframe(row, dependencies);
@@ -116,6 +120,13 @@ export async function processVideoJob(
         keyframeObjectKey = image.outputObjectKey;
       } else {
         keyframeObjectKey = await ensureAnimationKeyframe(row, dependencies);
+      }
+      if (editorial) {
+        const profile = editorialMotionProfile(row.generation.model);
+        if (!profile || !keyframeObjectKey) throw new Error("承認済みの静止画または映像化設定がありません");
+        await processEditorialMotion(row, dependencies, keyframeObjectKey, profile);
+        await refreshProjectStatus(row.job.projectId);
+        return;
       }
       const reference =
         !keyframeObjectKey && row.generation.referenceAssetIds[0]
@@ -280,6 +291,45 @@ export async function processVideoJob(
     });
   });
   await refreshProjectStatus(row.job.projectId);
+}
+
+async function processEditorialMotion(
+  row: NonNullable<Awaited<ReturnType<typeof loadJob>>>,
+  dependencies: WorkerDependencies,
+  imageKey: string,
+  profile: EditorialMotionProfile,
+) {
+  const db = getDb();
+  const duration = row.generation.requestedDuration;
+  const folder = await mkdtemp(path.join(tmpdir(), "watch-editorial-"));
+  try {
+    await db.update(videoGenerations)
+      .set({ status: "generating", pipelineStage: "video_generating", updatedAt: new Date() })
+      .where(eq(videoGenerations.id, row.generation.id));
+    const input = path.join(folder, "approved-image");
+    const output = path.join(folder, "editorial.mp4");
+    await writeFile(input, await readPrivateObject(imageKey));
+    await renderEditorialMotion(input, output, duration, profile);
+    const bytes = await readFile(output);
+    const frames = await extractReviewFrames(bytes, duration);
+    const outputKey = generationObjectKey(row.job.projectId, row.job.sceneId, row.generation.id);
+    await dependencies.upload(outputKey, bytes, "video/mp4");
+    await Promise.all(frames.map((frame, index) =>
+      dependencies.upload(reviewFrameKey(outputKey, index), frame, "image/jpeg"),
+    ));
+    await db.transaction(async (tx) => {
+      const now = new Date();
+      await tx.update(videoGenerations).set({
+        status: "completed", pipelineStage: ILLUSTRATION_STAGE.videoReview, outputObjectKey: outputKey,
+        actualCostCredits: 0, actualCostUsd: 0, errorCode: null, errorMessage: null, completedAt: now, updatedAt: now,
+      }).where(eq(videoGenerations.id, row.generation.id));
+      await tx.update(videoJobs).set({
+        status: "completed", errorCode: null, errorMessage: null, completedAt: now, updatedAt: now,
+      }).where(eq(videoJobs.id, row.job.id));
+    });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 
 async function processProductEvidence(

@@ -25,6 +25,7 @@ export function IllustrationReview({
   images,
   video,
   busy,
+  allowRunwayOverride,
   start,
 }: {
   projectId: string;
@@ -32,7 +33,8 @@ export function IllustrationReview({
   images: IllustrationImage[];
   video?: Video;
   busy: boolean;
-  start: (step: "image" | "video", imageId?: string, instruction?: string) => void;
+  allowRunwayOverride: boolean;
+  start: (step: "image" | "video", imageId?: string, instruction?: string, motionOverride?: "runway") => void;
 }) {
   const router = useRouter();
   const [reason, setReason] = useState("");
@@ -47,6 +49,7 @@ export function IllustrationReview({
     : latestImage;
   const approved = images.filter((image) => image.approved);
   const [selected, setSelected] = useState("");
+  const [useRunway, setUseRunway] = useState(false);
   const imageId = approved.some((image) => image.id === selected) ? selected : approved[0]?.id;
   const reviewing = pendingVideo ? "video" : candidate?.decision === "pending" ? "image" : null;
   const rubric = reviewing === "video" ? VIDEO_REVIEW_CHECKS : IMAGE_REVIEW_CHECKS;
@@ -210,10 +213,16 @@ export function IllustrationReview({
             <button
               className="btn btn-primary"
               disabled={busy || saving || !imageId}
-              onClick={() => start("video", imageId, instruction)}
+              onClick={() => start("video", imageId, instruction, allowRunwayOverride && useRunway ? "runway" : undefined)}
             >
               {video ? "承認済み画像で動画だけ作り直す" : "承認済み画像から動画を作成"}
             </button>
+            {allowRunwayOverride && imageId && (
+              <label className="check-label">
+                <input type="checkbox" checked={useRunway} onChange={(event) => setUseRunway(event.target.checked)} />
+                カメラ移動の代わりに動作を動画生成する
+              </label>
+            )}
           </div>
         </>
       )}

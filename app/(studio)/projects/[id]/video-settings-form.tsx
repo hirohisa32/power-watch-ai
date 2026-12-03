@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { calculateStoryBodyDuration } from "@/lib/storyboard/duration";
 import { estimateSceneBatch, retimeBody } from "@/lib/video/project-settings";
+import type { SceneVisualMethod } from "@/lib/video/scene-visual-method";
 
 type Settings = {
   style: "cinematic_real" | "animation";
@@ -31,7 +32,7 @@ export function VideoSettingsForm({
   initial: Settings;
   media: Media[];
   music: { key: string; name: string }[];
-  scenes: { duration: number; watchReference: boolean; selectedGenerationId: string | null }[];
+  scenes: { duration: number; watchReference: boolean; selectedGenerationId: string | null; animationMethod: SceneVisualMethod }[];
   runway: { models: Record<Settings["style"], string>; creditCostUsd: number };
 }) {
   const router = useRouter();
@@ -66,7 +67,7 @@ export function VideoSettingsForm({
       ? [{ ...scene, duration: durations?.[index] ?? scene.duration, number: index + 1 }]
       : [],
   );
-  const estimate = estimateSceneBatch(affected, runway.models[draft.style], runway.creditCostUsd);
+  const estimate = estimateSceneBatch(affected, runway.models[draft.style], runway.creditCostUsd, draft.style);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

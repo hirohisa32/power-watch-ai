@@ -3,6 +3,7 @@
 import { GenerationConfirmation } from "./generation-confirmation";
 import { IllustrationReview, type IllustrationImage } from "./illustration-review";
 import { ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
+import { sceneVisualMethod } from "@/lib/video/scene-visual-method";
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -202,7 +203,7 @@ export function StoryboardEditor({
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState(blankScene());
   const [pending, setPending] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ scene?: EditorScene; instruction?: string; step?: "image" | "video"; imageId?: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ scene?: EditorScene; instruction?: string; step?: "image" | "video"; imageId?: string; motionOverride?: "runway" } | null>(null);
   const [submission, setSubmission] = useState<{ started: number; ids: string[] } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -415,7 +416,7 @@ export function StoryboardEditor({
 
   function startConfirmedGeneration(expectedStyle: "cinematic_real" | "animation") {
     if (!confirmation) return;
-    const { scene, instruction, step, imageId } = confirmation;
+    const { scene, instruction, step, imageId, motionOverride } = confirmation;
     setConfirmation(null);
     if (!scene) {
       void request(`/api/projects/${projectId}/generate-missing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedStyle }) }, {
@@ -430,7 +431,7 @@ export function StoryboardEditor({
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ instruction, expectedStyle, illustrationStep: step, imageId }),
+        body: JSON.stringify({ instruction, expectedStyle, illustrationStep: step, imageId, motionOverride }),
       },
       {
         generation: true,
@@ -441,7 +442,7 @@ export function StoryboardEditor({
   }
   return (
     <>
-      {confirmation && <GenerationConfirmation projectId={projectId} sceneId={confirmation.scene?.id} step={confirmation.step}
+      {confirmation && <GenerationConfirmation projectId={projectId} sceneId={confirmation.scene?.id} step={confirmation.step} motionOverride={confirmation.motionOverride}
         close={() => setConfirmation(null)} confirm={startConfirmedGeneration} />}
       <section className="storyboard-ready-summary" role="status">
         <div>
@@ -771,7 +772,8 @@ export function StoryboardEditor({
                     images={illustrationImages.filter((image) => image.sceneId === scene.id)}
                     video={generations.filter((generation) => generation.outputObjectKey && generation.keyframeImageId && generation.pipelineStage.startsWith("illustration_video_")).map((generation) => ({ id: generation.id, stage: generation.pipelineStage, frameError: generation.errorCode === "REVIEW_FRAMES_UNAVAILABLE", imageId: generation.keyframeImageId }))[0]}
                     busy={pending || awaitingJob || Boolean(activeGeneration)}
-                    start={(step, imageId, instruction) => setConfirmation({ scene, step, imageId, instruction: instruction?.trim() || undefined })} />}
+                    allowRunwayOverride={sceneVisualMethod(scene, "animation") !== "runway"}
+                    start={(step, imageId, instruction, motionOverride) => setConfirmation({ scene, step, imageId, motionOverride, instruction: instruction?.trim() || undefined })} />}
                   <div className="card-actions">
                     {(!illustrationMode || scene.watchReference) && !completedGeneration && !activeGeneration && (
                       <button

@@ -36,8 +36,11 @@ export const ILLUSTRATION_TECHNIQUE = [
   "Build the same simplified planes into skin, cloth, pavement and architecture; retain readable adult proportions and believable perspective",
 ].join(". ");
 
-export const STYLE_REFERENCE_DIRECTION =
+const PREVIOUS_STYLE_REFERENCE_DIRECTION =
   "If a technique study is supplied, use it only for stroke, edge, pigment, paper and separation of values. Do not copy its subject, palette, location, lighting direction or composition.";
+
+export const STYLE_REFERENCE_DIRECTION =
+  "The style study supplies stroke, edges, paint, color relationships, brushwork and shadow planes only. Its patches are samples of materials and rendering. Ignore their layout, subjects, identity, hair, wardrobe, accessories, locations, objects and buildings. Draw a single scene from the storyboard, with its own staging and palette. A separate character reference, when supplied, alone controls the approved character identity.";
 
 export function illustrationSceneDirection(value: string) {
   return value
@@ -85,10 +88,13 @@ export function characterBibleForProject(
 }
 
 export function characterKeyForScene(
-  scene: Pick<KeyframeScene, "preset" | "title" | "visualDescription">,
+  scene: Pick<KeyframeScene, "preset" | "title" | "visualDescription"> &
+    Partial<Pick<KeyframeScene, "visualPrompt" | "characterId">>,
 ) {
   const value = `${scene.title} ${scene.visualDescription}`.toLowerCase();
   if (/(anonymous|unidentified|back view|rear view|無名|匿名|後ろ姿|顔を見せない)/iu.test(value))
+    return null;
+  if (!scene.characterId && /\b(?:an anonymous (?:man|woman|adult|person)|anonymous adults of different generations)\b/iu.test(scene.visualPrompt ?? ""))
     return null;
   if (
     !/(character|人物|功労|国王|外交|職人|jeweller|asprey|london|英国|ロンドン)/i.test(value) &&
@@ -118,7 +124,7 @@ export function buildAnimationKeyframePrompt(
   characterKey: CharacterKey | null,
   project: ProjectStoryContext = { title: "Gold Khanjar", script: "Oman Gold Khanjar" },
   style: "animation" | "cinematic_real" = "animation",
-  illustration: { styleReference?: boolean; explicitTechnique?: boolean; legacy?: boolean } = {
+  illustration: { styleReference?: boolean; explicitTechnique?: boolean; legacy?: boolean; previousReferencePolicy?: boolean } = {
     styleReference: true,
     explicitTechnique: true,
   },
@@ -128,7 +134,9 @@ export function buildAnimationKeyframePrompt(
     useIllustration && !illustration.legacy ? illustrationSceneDirection(value) : value;
   return [
     useIllustration ? ANIMATION_STYLE_BIBLE : CINEMATIC_REAL_STYLE_BIBLE,
-    useIllustration && illustration.styleReference ? STYLE_REFERENCE_DIRECTION : "",
+    useIllustration && illustration.styleReference
+      ? illustration.previousReferencePolicy ? PREVIOUS_STYLE_REFERENCE_DIRECTION : STYLE_REFERENCE_DIRECTION
+      : "",
     useIllustration && illustration.explicitTechnique ? ILLUSTRATION_TECHNIQUE : "",
     characterKey
       ? `Preserve the supplied ${characterKey} reference exactly: ${characterBibleForProject(characterKey, project, scene)}`
@@ -157,6 +165,7 @@ export function matchesIllustrationKeyframePrompt(
   const matches = (prompt: string) =>
     savedPrompt === prompt || savedPrompt.startsWith(`${prompt}\nReview correction: `);
   return matches(buildAnimationKeyframePrompt(scene, character, project, "animation")) ||
-    matches(buildAnimationKeyframePrompt(scene, character, project, "animation", { styleReference: true })) ||
+    matches(buildAnimationKeyframePrompt(scene, character, project, "animation", { styleReference: true, explicitTechnique: true, previousReferencePolicy: true })) ||
+    matches(buildAnimationKeyframePrompt(scene, character, project, "animation", { styleReference: true, previousReferencePolicy: true })) ||
     matches(buildAnimationKeyframePrompt(scene, character, project, "animation", { legacy: true }));
 }

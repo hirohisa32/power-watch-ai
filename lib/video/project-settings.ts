@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { estimateVideoCost, providerDurationForScene } from "./cost";
+import { sceneVisualMethod, type SceneVisualContext, type SceneVisualMethod } from "./scene-visual-method";
 
 export const videoSettingsSchema = z
   .object({
@@ -32,14 +33,15 @@ export function retimeBody(durations: number[], target: number) {
 }
 
 export function estimateSceneBatch(
-  scenes: { duration: number; watchReference: boolean }[],
+  scenes: (SceneVisualContext & { duration: number; animationMethod?: SceneVisualMethod })[],
   model: string,
   creditCostUsd: number,
+  style: "cinematic_real" | "animation" = "cinematic_real",
 ) {
   const story = scenes.filter((scene) => !scene.watchReference);
-  const estimates = story.map((scene) =>
-    estimateVideoCost(model, providerDurationForScene(scene.duration), creditCostUsd),
-  );
+  const estimates = story.filter((scene) => style !== "animation" ||
+    (scene.animationMethod ?? sceneVisualMethod(scene, style)) === "runway")
+    .map((scene) => estimateVideoCost(model, providerDurationForScene(scene.duration), creditCostUsd));
   return {
     storyCount: story.length,
     photoSceneCount: scenes.length - story.length,

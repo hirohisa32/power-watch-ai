@@ -17,14 +17,17 @@ import { apiError } from "@/lib/http";
 import { imageGenerationConfig } from "@/lib/image/config";
 import { characterKeyForScene } from "@/lib/image/prompt";
 import { illustrationStyleReferencePreview } from "@/lib/image/style-reference";
+import { sceneVisualMethod, sceneVisualMethodLabel } from "@/lib/video/scene-visual-method";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
     const { id } = await params;
-    const sceneId = z.uuid().nullable().parse(new URL(request.url).searchParams.get("sceneId"));
-    const step = z.enum(["image", "video"]).nullable().parse(new URL(request.url).searchParams.get("step"));
+    const query = new URL(request.url).searchParams;
+    const sceneId = z.uuid().nullable().parse(query.get("sceneId"));
+    const step = z.enum(["image", "video"]).nullable().parse(query.get("step"));
+    const useRunway = Boolean(sceneId && step === "video" && query.get("motion") === "runway");
     const db = getDb();
     const [project] = await db
       .select()
@@ -70,9 +73,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       targets,
       modelForStyle(project.style),
       videoConfig().creditCostUsd,
+      useRunway ? "cinematic_real" : project.style,
     );
     const estimate = step === "image" ? { ...standardEstimate, credits: 0, runwayUsd: 0 } : standardEstimate;
-    const balance = step === "image" ? null : (await getRunwayAccountStatus().catch(() => null))?.creditBalance ?? null;
+    const balance = estimate.credits === 0 ? null : (await getRunwayAccountStatus().catch(() => null))?.creditBalance ?? null;
     const avg = imageStats[0]?.average == null ? null : Number(imageStats[0].average);
     const characters = new Set(
       targets
@@ -86,6 +90,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       ...estimate,
       balance,
       style: project.style,
+      sceneVisualMethod: targets.length === 1
+        ? sceneVisualMethodLabel(sceneVisualMethod(targets[0], useRunway ? "cinematic_real" : project.style))
+        : null,
       illustrationReferencePreview,
       usesIllustrationReference: Boolean(illustrationReferencePreview && step !== "video"),
       finalDuration: project.targetDuration,

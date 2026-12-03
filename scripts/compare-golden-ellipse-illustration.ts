@@ -48,7 +48,7 @@ async function main() {
   const provider = new OpenAIImageGenerationProvider({ maxRetries: 0 });
   const project = { title: "Patek Philippe Golden Ellipse Ref.3548", script: "" };
   for (const variant of variants) {
-    const prompt = buildAnimationKeyframePrompt(scene, null, project, "animation", variant);
+    const prompt = buildAnimationKeyframePrompt(scene, null, project, "animation", { ...variant, previousReferencePolicy: true });
     const references = variant.styleReference ? [study.reference] : [];
     const receipt = {
       projectId, sceneId, variant: variant.id, model, size, quality, prompt,

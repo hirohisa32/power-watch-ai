@@ -18,6 +18,7 @@ import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { PRODUCT_EVIDENCE_MODEL, PRODUCT_EVIDENCE_PROVIDER } from "./product-photo";
 import { approvedIllustrationImage, ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
 import { matchesIllustrationKeyframePrompt } from "@/lib/image/prompt";
+import { EDITORIAL_MOTION_PROVIDER, editorialMotionModel, sceneVisualMethod } from "./scene-visual-method";
 
 export class GenerationRequestError extends Error {
   name = "GenerationRequestError";
@@ -31,6 +32,7 @@ export async function createGenerationJob(input: {
   expectedStyle?: "cinematic_real" | "animation";
   illustrationStep?: "image" | "video";
   imageId?: string;
+  motionOverride?: "runway";
 }) {
   const db = getDb();
   return db.transaction(async (transaction) => {
@@ -85,17 +87,15 @@ export async function createGenerationJob(input: {
           .where(
             and(
               eq(assets.projectId, input.projectId),
-              ...(owned.scene.preferredAssetLabels.length
-                ? [inArray(assets.label, owned.scene.preferredAssetLabels)]
-                : []),
+              owned.scene.productPhotoId ? eq(assets.id, owned.scene.productPhotoId)
+                : owned.scene.preferredAssetLabels.length ? inArray(assets.label, owned.scene.preferredAssetLabels)
+                : undefined,
             ),
           )
       : [];
-    const referenceAssetIds = pickReferenceAssetIds(
-      matchingAssets,
-      owned.scene.preferredAssetLabels,
-      owned.scene.preset,
-    );
+    const referenceAssetIds = owned.scene.productPhotoId
+      ? matchingAssets.map((asset) => asset.id)
+      : pickReferenceAssetIds(matchingAssets, owned.scene.preferredAssetLabels, owned.scene.preset);
     const [latest] = await transaction
       .select({ version: max(videoGenerations.version) })
       .from(videoGenerations)
@@ -120,8 +120,14 @@ export async function createGenerationJob(input: {
     }
     if (productEvidence && !referenceAssetIds.length)
       throw new GenerationRequestError("時計を表示するSceneに元の商品写真がありません");
-    const model = productEvidence ? PRODUCT_EVIDENCE_MODEL : modelForStyle(owned.project.style);
-    const providerDuration = providerDurationForScene(owned.scene.duration);
+    const method = sceneVisualMethod(owned.scene, owned.project.style);
+    const localProfile = input.illustrationStep === "video" && !input.motionOverride
+      ? method === "editorial_establishing" ? "establishing" : method === "editorial_detail" ? "detail" : null
+      : null;
+    const model = productEvidence ? PRODUCT_EVIDENCE_MODEL
+      : localProfile ? editorialMotionModel(localProfile)
+      : modelForStyle(owned.project.style);
+    const providerDuration = localProfile ? owned.scene.duration : providerDurationForScene(owned.scene.duration);
     const prompt = buildVideoPrompt(
       {
         ...owned.scene,
@@ -131,7 +137,7 @@ export async function createGenerationJob(input: {
       owned.project.style,
       input.regenerationInstruction,
     );
-    const estimate = productEvidence || input.illustrationStep === "image"
+    const estimate = productEvidence || localProfile || input.illustrationStep === "image"
       ? { credits: 0, usd: 0 }
       : estimateVideoCost(model, providerDuration, videoConfig().creditCostUsd);
     const [generation] = await transaction
@@ -140,7 +146,7 @@ export async function createGenerationJob(input: {
         projectId: input.projectId,
         sceneId: input.sceneId,
         version,
-        provider: productEvidence ? PRODUCT_EVIDENCE_PROVIDER : "runway",
+        provider: productEvidence ? PRODUCT_EVIDENCE_PROVIDER : localProfile ? EDITORIAL_MOTION_PROVIDER : "runway",
         model,
         prompt,
         keyframeImageId,

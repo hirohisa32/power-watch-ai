@@ -9,6 +9,7 @@ import { assets, projects, systemVideoAssets } from "@/lib/db/schema";
 import { listActiveBgm } from "@/lib/bgm/repository";
 import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { videoConfig } from "@/lib/video/config";
+import { sceneVisualMethod } from "@/lib/video/scene-visual-method";
 import { VideoSettingsForm } from "./video-settings-form";
 import { LANGUAGE_LABELS, STYLE_LABELS } from "@/lib/ui/presentation";
 import { StoryboardButton } from "./storyboard-button";
@@ -184,7 +185,12 @@ export default async function ProjectDetail({
               initial={{ style: project.style, targetDuration: project.targetDuration === 90 ? 90 : 60, openingAssetId: project.openingAssetId, endingAssetId: project.endingAssetId, bgmKey: project.bgmKey, narrationSubtitlesEnabled: project.narrationSubtitlesEnabled }}
               media={mediaAssets.filter((item) => item.active).map(({ id, type, displayName, durationMs, recommendedStartMs, recommendedEndMs, recommendedDurationMs }) => ({ id, type, displayName, durationMs, recommendedStartMs, recommendedEndMs, recommendedDurationMs }))}
               music={music.map(({ key, name }) => ({ key, name }))}
-              scenes={(activeStoryboard?.scenes ?? []).filter((scene) => !isFixedOpeningScene(scene)).map(({ duration, watchReference, selectedGenerationId }) => ({ duration, watchReference, selectedGenerationId }))}
+              scenes={(activeStoryboard?.scenes ?? []).filter((scene) => !isFixedOpeningScene(scene)).map((scene) => ({
+                duration: scene.duration,
+                watchReference: scene.watchReference,
+                selectedGenerationId: scene.selectedGenerationId,
+                animationMethod: sceneVisualMethod(scene, "animation"),
+              }))}
               runway={{ models: { cinematic_real: videoConfig().cinematicModel, animation: videoConfig().animationModel }, creditCostUsd: videoConfig().creditCostUsd }}
             />
           </section>

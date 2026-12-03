@@ -26,7 +26,7 @@ it("keeps the same scene and separates the three illustration prompts", () => {
   expect(a).not.toContain("実写調");
   const previousPrompt = buildAnimationKeyframePrompt(scene, null, project, "animation", { legacy: true });
   expect(matchesIllustrationKeyframePrompt(previousPrompt, scene, project)).toBe(true);
-  expect(matchesIllustrationKeyframePrompt(b, scene, project)).toBe(true);
+  expect(matchesIllustrationKeyframePrompt(c, scene, project)).toBe(true);
   expect(matchesIllustrationKeyframePrompt(previousPrompt, { ...scene, year: "1970" }, project)).toBe(false);
   expect(buildAnimationKeyframePrompt(scene, null, project, "cinematic_real")).toContain(scene.visualPrompt);
 
@@ -81,7 +81,7 @@ it("selects one story panel while keeping product evidence out of the image inpu
     ["street", "workshop", "metals", "archive"],
   );
   expect(illustrationStyleReferencePreview([street, workshop])?.src).toMatch(/master\.png$/);
-  expect(illustrationStyleReferencePreview([street])?.src).toMatch(/street\.png$/);
+  expect(illustrationStyleReferencePreview([street])?.src).toMatch(/street-style\.png$/);
   expect((await createIllustrationStyleReference(metals))?.reference.name).toBe("metal-texture.png");
   expect(await createIllustrationStyleReference({ ...street, watchReference: true })).toBeNull();
 });
