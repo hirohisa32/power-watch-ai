@@ -22,11 +22,13 @@ type Preview = {
 export function GenerationConfirmation({
   projectId,
   sceneId,
+  step,
   close,
   confirm,
 }: {
   projectId: string;
   sceneId?: string;
+  step?: "image" | "video";
   close: () => void;
   confirm: (style: Preview["style"]) => void;
 }) {
@@ -36,7 +38,7 @@ export function GenerationConfirmation({
   useEffect(() => {
     dialog.current?.showModal();
     const controller = new AbortController();
-    const query = sceneId ? `?sceneId=${encodeURIComponent(sceneId)}` : "";
+    const query = sceneId ? `?sceneId=${encodeURIComponent(sceneId)}${step ? `&step=${step}` : ""}` : "";
     fetch(`/api/projects/${projectId}/generation-preview${query}`, {
       signal: controller.signal,
       cache: "no-store",
@@ -50,7 +52,7 @@ export function GenerationConfirmation({
         if (!controller.signal.aborted) setError(cause.message);
       });
     return () => controller.abort();
-  }, [projectId, sceneId]);
+  }, [projectId, sceneId, step]);
   const canStart =
     preview &&
     (preview.credits === 0 ||

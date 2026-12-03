@@ -1,7 +1,7 @@
 {
   "functions": {
     "app/api/queues/video-generation/route.ts": {
-      "maxDuration": 120,
+      "maxDuration": 300,
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",

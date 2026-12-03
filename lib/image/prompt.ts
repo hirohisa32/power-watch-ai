@@ -20,11 +20,13 @@ type ProjectStoryContext = {
 };
 
 export const ANIMATION_STYLE_BIBLE = [
-  "professional cinematic editorial illustration by a senior luxury illustrator",
-  "hand-crafted editorial drawing, sophisticated linework, controlled painterly shading, coherent ink-and-gouache texture",
-  "muted archival palette, warm motivated light, subtle film grain, elegant 9:16 composition",
-  "mature premium historical-documentary finish with consistent anatomy and era-authentic production design",
-  "never pure photorealism, 3D CG, cheap anime, cartoon, fantasy, game art, glossy stock imagery, or synthetic plastic skin",
+  "WATCH STORY STUDIO editorial illustration v2: hand-crafted editorial drawing in ink and matte gouache on lightly textured paper throughout the frame",
+  "tapered charcoal contours on the foreground silhouette, thinner selective interior lines, sparse hatching at occlusion edges",
+  "two to four distinct painted value planes with brushed transitions; colored shadows and a small graphic highlight, no photographic gradients",
+  "realistically proportioned adult faces with simplified noses, eyes and knuckles; closed mouths; fabric folds described by broad paint shapes",
+  "period-correct architecture drawn in perspective with simplified painted planes and reduced background contrast; silhouettes separated by depth",
+  "restrained ivory, charcoal and scene-specific muted accent; one motivated warm or cool light with a readable shadow shape; editorial negative space in 9:16",
+  "readable drawing at thumbnail size; no live action, camera-captured texture, photographic skin pores, ray-traced gloss, 3D CG, chibi or game art",
 ].join(", ");
 
 export const CINEMATIC_REAL_STYLE_BIBLE = [
@@ -109,6 +111,7 @@ export function buildAnimationKeyframePrompt(
     `Story scene ${scene.order}: ${scene.title}`,
     scene.visualDescription,
     scene.visualPrompt,
+    style === "animation" ? "Interpret the shot and lighting notes as painting composition only. All subjects and backgrounds remain visibly drawn in ink and matte gouache; never simulate live-action footage." : "",
     `Camera: ${scene.camera}; shot: ${scene.shotType}; lighting: ${scene.lighting}; palette: ${scene.colorMood}`,
     scene.year ? `Era: ${scene.year}` : "",
     scene.location ? `Location: ${scene.location}` : "",

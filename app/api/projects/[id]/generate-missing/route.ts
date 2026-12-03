@@ -61,6 +61,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const queued: string[] = [];
     const targets = candidates.filter(
       (item) =>
+        (item.style !== "animation" || item.watchReference) &&
         !isFixedOpeningScene(item) &&
         !activeSceneIds.has(item.id) &&
         (!item.selectedGenerationId || !completedGenerationIds.has(item.selectedGenerationId)),

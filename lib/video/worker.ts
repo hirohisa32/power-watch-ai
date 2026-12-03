@@ -32,6 +32,8 @@ import { VercelVideoJobQueue, type VideoJobQueue } from "./queue";
 import { RunwayVideoProvider } from "./runway";
 import { VideoProviderError, type VideoProvider } from "./types";
 import { PRODUCT_EVIDENCE_PROVIDER, renderProductPhotoMotion } from "./product-photo";
+import { approvedIllustrationImage, ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
+import { extractReviewFrames, reviewFrameKey } from "./review-frames";
 
 type WorkerDependencies = {
   provider: VideoProvider;
@@ -43,15 +45,18 @@ type WorkerDependencies = {
   imageProvider?: ImageGenerationProvider;
 };
 
-const defaults = (): WorkerDependencies => ({
-  provider: new RunwayVideoProvider(),
-  queue: new VercelVideoJobQueue(),
-  download: downloadValidatedMp4,
-  upload: uploadPrivateObject,
-  signAsset: createReadUrl,
-  renderProductPhoto: renderProductPhotoMotion,
-  imageProvider: new OpenAIImageGenerationProvider(),
-});
+const defaults = (): WorkerDependencies => {
+  let provider: RunwayVideoProvider | undefined;
+  return {
+    get provider() { return (provider ??= new RunwayVideoProvider()); },
+    queue: new VercelVideoJobQueue(),
+    download: downloadValidatedMp4,
+    upload: uploadPrivateObject,
+    signAsset: createReadUrl,
+    renderProductPhoto: renderProductPhotoMotion,
+    imageProvider: new OpenAIImageGenerationProvider(),
+  };
+};
 
 export async function processVideoJob(
   jobId: string,
@@ -62,6 +67,9 @@ export async function processVideoJob(
   const row = await loadJob(jobId);
   if (!row || ["completed", "failed", "canceled"].includes(row.job.status)) return;
   const config = videoConfig();
+  const imageOnly = row.generation.pipelineStage === ILLUSTRATION_STAGE.imageOnly;
+  const illustration = row.style === "animation";
+  const maxAttempts = illustration ? 1 : config.maxRetries;
 
   if (row.generation.provider === PRODUCT_EVIDENCE_PROVIDER) {
     await processProductEvidence(row, dependencies);
@@ -69,7 +77,9 @@ export async function processVideoJob(
   }
 
   if (!row.job.providerTaskId) {
-    if (row.job.attempts >= config.maxRetries) {
+    if (illustration && row.job.attempts >= maxAttempts && row.job.status === "processing" &&
+      Date.now() - row.job.updatedAt.getTime() < 300_000) return;
+    if (row.job.attempts >= maxAttempts) {
       await failJob(
         jobId,
         row.generation.id,
@@ -78,13 +88,33 @@ export async function processVideoJob(
       );
       return;
     }
-    const reserved = await reserveCapacity(jobId, config.concurrency, config.maxRetries);
+    const reserved = await reserveCapacity(jobId, config.concurrency, maxAttempts);
     if (!reserved) {
       await dependencies.queue.enqueue({ jobId, cycle: cycle + 1 }, config.pollDelaySeconds);
       return;
     }
     try {
-      const keyframeObjectKey = await ensureAnimationKeyframe(row, dependencies);
+      if (imageOnly) {
+        if (!illustration) throw new Error("画風が変更されました。画像を作り直してください");
+        const keyframe = await ensureAnimationKeyframe(row, dependencies);
+        if (!keyframe) throw new Error("画像を保存できませんでした");
+        await db.transaction(async (tx) => {
+          const now = new Date();
+          await tx.update(videoGenerations).set({ status: "completed", pipelineStage: ILLUSTRATION_STAGE.imageReview, updatedAt: now, completedAt: now }).where(eq(videoGenerations.id, row.generation.id));
+          await tx.update(videoJobs).set({ status: "completed", updatedAt: now, completedAt: now }).where(eq(videoJobs.id, jobId));
+        });
+        await refreshProjectStatus(row.job.projectId);
+        return;
+      }
+      let keyframeObjectKey: string | null;
+      if (illustration) {
+        const [image] = row.generation.keyframeImageId ? await db.select().from(imageGenerationAudits)
+          .where(and(eq(imageGenerationAudits.id, row.generation.keyframeImageId), eq(imageGenerationAudits.sceneId, row.job.sceneId), eq(imageGenerationAudits.projectId, row.job.projectId), eq(imageGenerationAudits.status, "completed"))).limit(1) : [];
+        if (!image?.outputObjectKey || !approvedIllustrationImage(image.qualityGate)) throw new Error("承認済みのイラスト画像がありません");
+        keyframeObjectKey = image.outputObjectKey;
+      } else {
+        keyframeObjectKey = await ensureAnimationKeyframe(row, dependencies);
+      }
       const reference =
         !keyframeObjectKey && row.generation.referenceAssetIds[0]
           ? await db
@@ -141,7 +171,7 @@ export async function processVideoJob(
         row.generation.id,
         error,
         reserved.attempts,
-        config.maxRetries,
+        maxAttempts,
       );
       throw error;
     }
@@ -153,7 +183,7 @@ export async function processVideoJob(
     return;
   }
   if (status.status === "failed" || status.status === "canceled") {
-    if (status.retryable && row.job.attempts < config.maxRetries) {
+    if (status.retryable && row.job.attempts < maxAttempts) {
       await db.transaction(async (transaction) => {
         await transaction
           .update(videoJobs)
@@ -197,6 +227,15 @@ export async function processVideoJob(
   });
   const outputKey = generationObjectKey(row.job.projectId, row.job.sceneId, row.generation.id);
   await dependencies.upload(outputKey, bytes, "video/mp4");
+  let samplesReady = true;
+  if (illustration) {
+    try {
+      const frames = await extractReviewFrames(bytes, row.generation.requestedDuration);
+      await Promise.all(frames.map((frame, index) => dependencies.upload(reviewFrameKey(outputKey, index), frame, "image/jpeg")));
+    } catch {
+      samplesReady = false;
+    }
+  }
   const actualUsd = creditsToUsd(status.actualCostCredits, config.creditCostUsd);
   await db.transaction(async (transaction) => {
     const now = new Date();
@@ -204,12 +243,12 @@ export async function processVideoJob(
       .update(videoGenerations)
       .set({
         status: "completed",
-        pipelineStage: "completed",
+        pipelineStage: illustration ? ILLUSTRATION_STAGE.videoReview : "completed",
         outputObjectKey: outputKey,
         actualCostCredits: status.actualCostCredits,
         actualCostUsd: actualUsd,
-        errorCode: null,
-        errorMessage: null,
+        errorCode: samplesReady ? null : "REVIEW_FRAMES_UNAVAILABLE",
+        errorMessage: samplesReady ? null : "比較用フレームを保存できませんでした",
         updatedAt: now,
         completedAt: now,
       })
@@ -224,7 +263,7 @@ export async function processVideoJob(
         completedAt: now,
       })
       .where(eq(videoJobs.id, jobId));
-    await transaction
+    if (!illustration) await transaction
       .update(scenes)
       .set({ selectedGenerationId: row.generation.id, updatedAt: now })
       .where(eq(scenes.id, row.job.sceneId));
@@ -359,9 +398,10 @@ export async function markQueueDeliveryExhausted(jobId: string, message: string)
 
 async function loadJob(jobId: string) {
   const [row] = await getDb()
-    .select({ job: videoJobs, generation: videoGenerations })
+    .select({ job: videoJobs, generation: videoGenerations, style: projects.style })
     .from(videoJobs)
     .innerJoin(videoGenerations, eq(videoGenerations.id, videoJobs.generationId))
+    .innerJoin(projects, eq(projects.id, videoJobs.projectId))
     .where(eq(videoJobs.id, jobId))
     .limit(1);
   return row;
@@ -539,7 +579,7 @@ async function ensureAnimationKeyframe(
       characterKey,
       { title: context.project.title, script: context.project.script },
       context.project.style,
-    ),
+    ) + (context.project.style === "animation" && row.generation.regenerationInstruction ? `\nReview correction: ${row.generation.regenerationInstruction}` : ""),
     characterKey,
     references,
     referenceObjectKeys,

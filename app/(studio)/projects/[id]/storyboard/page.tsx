@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { assets, projects } from "@/lib/db/schema";
+import { assets, imageGenerationAudits, projects } from "@/lib/db/schema";
 import { getActiveStoryboard } from "@/lib/storyboard/repository";
 import { listSceneGenerations } from "@/lib/video/repository";
 import { listProjectRenders } from "@/lib/render/repository";
@@ -22,6 +22,8 @@ import {
 } from "@/lib/storyboard/duration";
 import { resolveSystemVideoAssetSelection } from "@/lib/system-media/repository";
 import { isFixedOpeningScene } from "@/lib/opening/policy";
+import { approvedIllustrationImage, ILLUSTRATION_STAGE, visualReviewSchema } from "@/lib/image/illustration-review";
+import { buildAnimationKeyframePrompt, characterKeyForScene } from "@/lib/image/prompt";
 
 export const metadata: Metadata = { title: "動画構成" };
 export const dynamic = "force-dynamic";
@@ -72,6 +74,22 @@ export default async function StoryboardPage({
     generations,
     renders,
   });
+  const auditImages = project.style === "animation" ? await db.select().from(imageGenerationAudits)
+    .where(and(eq(imageGenerationAudits.projectId, id), eq(imageGenerationAudits.status, "completed")))
+    .orderBy(desc(imageGenerationAudits.generatedAt)) : [];
+  const illustrationImages = auditImages.flatMap((image) => {
+    const scene = active.scenes.find((item) => item.id === image.sceneId);
+    if (!scene || image.purpose === "character_reference" || !image.outputObjectKey ||
+      !generations.some((generation) => generation.id === image.videoId && generation.pipelineStage === ILLUSTRATION_STAGE.imageReview)) return [];
+    const review = visualReviewSchema.safeParse(image.qualityGate.visualReview);
+    const currentPrompt = buildAnimationKeyframePrompt(scene, characterKeyForScene(scene), project, "animation");
+    const matches = image.prompt === currentPrompt || image.prompt.startsWith(`${currentPrompt}\nReview correction: `);
+    return [{ id: image.id, sceneId: image.sceneId, decision: matches ? (review.data?.decision ?? "pending") : "stale",
+      reason: matches ? (review.data?.reason ?? "") : "シーンの映像指示が更新されています",
+      approved: matches && approvedIllustrationImage(image.qualityGate),
+      characterImages: auditImages.filter((reference) => reference.purpose === "character_reference" && reference.outputObjectKey && image.referenceObjectKeys.includes(reference.outputObjectKey)).map((reference) => reference.id),
+    }];
+  });
   return (
     <main className="content storyboard-page">
       <div className="page-head project-page-head">
@@ -98,6 +116,8 @@ export default async function StoryboardPage({
       />
       <StoryboardEditor
         projectId={id}
+        illustrationMode={project.style === "animation"}
+        illustrationImages={illustrationImages}
         targetDuration={storyboardTargetDuration}
         finalDuration={project.targetDuration}
         hasCompletedRender={renders.some((render) => render.status === "completed")}

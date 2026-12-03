@@ -15,6 +15,7 @@ import { getRunwayAccountStatus } from "@/lib/video/runway";
 import { listSceneGenerations } from "@/lib/video/repository";
 import { apiError } from "@/lib/http";
 import { imageGenerationConfig } from "@/lib/image/config";
+import { characterKeyForScene } from "@/lib/image/prompt";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -22,6 +23,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (!user) return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
     const { id } = await params;
     const sceneId = z.uuid().nullable().parse(new URL(request.url).searchParams.get("sceneId"));
+    const step = z.enum(["image", "video"]).nullable().parse(new URL(request.url).searchParams.get("step"));
     const db = getDb();
     const [project] = await db
       .select()
@@ -50,7 +52,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         ),
     ]);
     const body = (active?.scenes ?? []).filter((scene) => !isFixedOpeningScene(scene));
-    const targets = body.filter((scene) =>
+    const targets = body.filter((scene) => (sceneId || project.style !== "animation" || scene.watchReference) && (
       sceneId
         ? scene.id === sceneId
         : !generations.some(
@@ -59,21 +61,22 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
               (["queued", "generating"].includes(generation.status) ||
                 (generation.id === scene.selectedGenerationId &&
                   generation.status === "completed")),
-          ),
+          )),
     );
     if (!targets.length)
       return NextResponse.json({ error: "生成対象のシーンがありません" }, { status: 409 });
-    const estimate = estimateSceneBatch(
+    const standardEstimate = estimateSceneBatch(
       targets,
       modelForStyle(project.style),
       videoConfig().creditCostUsd,
     );
-    const balance = (await getRunwayAccountStatus().catch(() => null))?.creditBalance ?? null;
+    const estimate = step === "image" ? { ...standardEstimate, credits: 0, runwayUsd: 0 } : standardEstimate;
+    const balance = step === "image" ? null : (await getRunwayAccountStatus().catch(() => null))?.creditBalance ?? null;
     const avg = imageStats[0]?.average == null ? null : Number(imageStats[0].average);
     const characters = new Set(
       targets
-        .filter((scene) => !scene.watchReference && scene.characterId)
-        .map((scene) => scene.characterId),
+        .filter((scene) => !scene.watchReference)
+        .map(characterKeyForScene).filter(Boolean),
     );
     return NextResponse.json({
       ...estimate,
@@ -87,7 +90,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       ending: ending?.displayName ?? "なし",
       narrator: `${HAYASHI_VOICE.name} / ${HAYASHI_VOICE.model}`,
       imageUsd:
-        estimate.storyCount === 0
+        estimate.storyCount === 0 || step === "video"
           ? 0
           : avg === null
             ? null

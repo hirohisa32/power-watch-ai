@@ -39,9 +39,11 @@ export function buildVideoPrompt(
 ) {
   const short = (value: string, max: number) => value.slice(0, max);
   const styleDirection =
-    style === "animation"
-      ? "Premium cinematic animation; coherent materials and a restrained luxury finish."
-      : "Photorealistic premium cinema; accurate materials and restrained luxury grading.";
+    style === "animation" && !scene.watchReference
+      ? "Preserve the approved drawing: tapered ink contours, matte gouache value planes, paper texture and simplified shapes in every frame. Move painted layers gently; no live-action texture, photorealism or 3D reconstruction."
+      : style === "animation"
+        ? "Premium cinematic animation; coherent materials and a restrained luxury finish."
+        : "Photorealistic premium cinema; accurate materials and restrained luxury grading.";
   const productConstraint = scene.watchReference
     ? scene.referenceAvailable !== false
       ? `ORIGINAL PRODUCT EVIDENCE (${short(scene.preferredAssetLabels.join(", ") || "registered watch", 40)}). This scene is rendered by the non-generative product-photo pipeline. Never redraw, stylize, reconstruct, morph, fill, relabel or alter the watch.`
@@ -66,5 +68,6 @@ export function buildVideoPrompt(
   // identity clauses intact, then use the remaining budget for the visual prompt.
   const visualBudget = Math.max(0, 999 - direction.length);
   const visual = short(scene.visualPrompt, visualBudget);
+  if (style === "animation" && !scene.watchReference) return `${direction}${visual ? ` ${visual}` : ""}`.slice(0, 1000);
   return `${visual}${visual ? " " : ""}${direction}`.slice(0, 1000);
 }

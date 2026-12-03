@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, max, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import {
   assets,
+  imageGenerationAudits,
   projects,
   scenes,
   storyboards,
@@ -15,6 +16,8 @@ import { modelForStyle, videoConfig } from "./config";
 import { pickReferenceAssetIds } from "./orchestration";
 import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { PRODUCT_EVIDENCE_MODEL, PRODUCT_EVIDENCE_PROVIDER } from "./product-photo";
+import { approvedIllustrationImage, ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
+import { buildAnimationKeyframePrompt, characterKeyForScene } from "@/lib/image/prompt";
 
 export class GenerationRequestError extends Error {
   name = "GenerationRequestError";
@@ -26,6 +29,8 @@ export async function createGenerationJob(input: {
   userId: string;
   regenerationInstruction?: string;
   expectedStyle?: "cinematic_real" | "animation";
+  illustrationStep?: "image" | "video";
+  imageId?: string;
 }) {
   const db = getDb();
   return db.transaction(async (transaction) => {
@@ -97,6 +102,23 @@ export async function createGenerationJob(input: {
       .where(eq(videoGenerations.sceneId, input.sceneId));
     const version = (latest.version ?? 0) + 1;
     const productEvidence = owned.scene.watchReference;
+    const illustration = !productEvidence && owned.project.style === "animation";
+    if (illustration !== Boolean(input.illustrationStep))
+      throw new GenerationRequestError("イラスト調はシーンごとに画像を作成・承認してから動画を作成してください");
+    let keyframeImageId: string | undefined;
+    if (illustration && input.illustrationStep === "video") {
+      if (!input.imageId) throw new GenerationRequestError("承認済みの画像を選択してください");
+      const [image] = await transaction.select().from(imageGenerationAudits).where(and(
+        eq(imageGenerationAudits.id, input.imageId), eq(imageGenerationAudits.projectId, input.projectId),
+        eq(imageGenerationAudits.sceneId, input.sceneId), eq(imageGenerationAudits.status, "completed"),
+      )).limit(1);
+      const currentPrompt = buildAnimationKeyframePrompt(owned.scene, characterKeyForScene(owned.scene), owned.project, "animation");
+      if (!image?.outputObjectKey || image.purpose === "character_reference" ||
+        !approvedIllustrationImage(image.qualityGate) ||
+        (image.prompt !== currentPrompt && !image.prompt.startsWith(`${currentPrompt}\nReview correction: `)))
+        throw new GenerationRequestError("このシーンの承認済み画像を選択してください");
+      keyframeImageId = image.id;
+    }
     if (productEvidence && !referenceAssetIds.length)
       throw new GenerationRequestError("時計を表示するSceneに元の商品写真がありません");
     const model = productEvidence ? PRODUCT_EVIDENCE_MODEL : modelForStyle(owned.project.style);
@@ -110,7 +132,7 @@ export async function createGenerationJob(input: {
       owned.project.style,
       input.regenerationInstruction,
     );
-    const estimate = productEvidence
+    const estimate = productEvidence || input.illustrationStep === "image"
       ? { credits: 0, usd: 0 }
       : estimateVideoCost(model, providerDuration, videoConfig().creditCostUsd);
     const [generation] = await transaction
@@ -122,6 +144,8 @@ export async function createGenerationJob(input: {
         provider: productEvidence ? PRODUCT_EVIDENCE_PROVIDER : "runway",
         model,
         prompt,
+        keyframeImageId,
+        pipelineStage: input.illustrationStep === "image" ? ILLUSTRATION_STAGE.imageOnly : input.illustrationStep === "video" ? ILLUSTRATION_STAGE.videoOnly : "preparing",
         storyBeatId: owned.scene.narrationSegmentId,
         historicalPeriod: owned.scene.historicalPeriod,
         location: owned.scene.location,
@@ -199,6 +223,9 @@ export async function selectGeneration(input: {
         eq(videoGenerations.sceneId, input.sceneId),
         eq(videoGenerations.projectId, input.projectId),
         eq(videoGenerations.status, "completed"),
+        sql`${videoGenerations.outputObjectKey} is not null`,
+        sql`${videoGenerations.pipelineStage} not in (${ILLUSTRATION_STAGE.videoReview}, ${ILLUSTRATION_STAGE.videoRejected})`,
+        sql`(${projects.style} <> 'animation' or ${videoGenerations.provider} = ${PRODUCT_EVIDENCE_PROVIDER} or ${videoGenerations.pipelineStage} = ${ILLUSTRATION_STAGE.videoApproved})`,
         eq(projects.userId, input.userId),
       ),
     )

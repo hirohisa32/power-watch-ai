@@ -18,6 +18,7 @@ import { buildFinalRenderInput } from "./plan";
 import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { assertProjectAssetIsolation } from "./asset-isolation";
 import { assertStoryQuality, type StoryQualityScores } from "@/lib/storyboard/story-quality";
+import { ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
 
 export class RenderRequestError extends Error {
   name = "RenderRequestError";
@@ -64,6 +65,7 @@ export async function createFinalRenderJob(input: { projectId: string; userId: s
         generationProjectId: videoGenerations.projectId,
         generationSceneId: videoGenerations.sceneId,
         generationStatus: videoGenerations.status,
+        generationStage: videoGenerations.pipelineStage,
         outputObjectKey: videoGenerations.outputObjectKey,
         generationPrompt: videoGenerations.prompt,
         generationStoryBeatId: videoGenerations.storyBeatId,
@@ -85,6 +87,8 @@ export async function createFinalRenderJob(input: { projectId: string; userId: s
       (row) => row.scene.includeInFinal && !isFixedOpeningScene(row.scene),
     );
     const assetReview = bodyRows.map((row) => {
+      if (project.style === "animation" && !row.scene.watchReference && row.generationStage !== ILLUSTRATION_STAGE.videoApproved)
+        throw new RenderRequestError(`シーン ${row.scene.order} のイラスト動画を確認・承認してください`);
       if (!row.generationId || !row.generationProjectId || !row.generationSceneId)
         throw new RenderRequestError(`Scene ${row.scene.order}の選択済み映像がありません`);
       const review = assertProjectAssetIsolation(

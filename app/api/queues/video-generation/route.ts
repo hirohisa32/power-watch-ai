@@ -5,7 +5,7 @@ import type { VideoQueueMessage } from "@/lib/video/queue";
 import { markQueueDeliveryExhausted, processVideoJob } from "@/lib/video/worker";
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+export const maxDuration = 300;
 const messageSchema = z.object({ jobId: z.string().uuid(), cycle: z.number().int().min(0) });
 
 const queueHandler = handleCallback<VideoQueueMessage>(
@@ -25,7 +25,7 @@ const queueHandler = handleCallback<VideoQueueMessage>(
     }
   },
   {
-    visibilityTimeoutSeconds: 120,
+    visibilityTimeoutSeconds: 300,
     retry: (_error, metadata) => ({
       afterSeconds: Math.min(120, 5 * 2 ** Math.max(0, metadata.deliveryCount - 1)),
     }),

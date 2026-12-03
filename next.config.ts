@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   poweredByHeader: false,
   outputFileTracingIncludes: {
+    "/api/queues/video-generation": ["./.vercel-build-assets/ffmpeg"],
     "/api/admin/voice-preview": ["./.vercel-build-assets/**/*"],
     "/api/admin/demo/gold-khanjar/character-watch": ["./assets/gold-khanjar-preview/**/*"],
     "/api/admin/demo/gold-khanjar/shot-previews": ["./assets/gold-khanjar-preview/**/*"],

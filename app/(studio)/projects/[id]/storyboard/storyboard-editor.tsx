@@ -1,6 +1,8 @@
 "use client";
 
 import { GenerationConfirmation } from "./generation-confirmation";
+import { IllustrationReview, type IllustrationImage } from "./illustration-review";
+import { ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -72,6 +74,7 @@ type EditorGeneration = {
   referenceAssetIds: string[];
   requestedDuration: number;
   outputObjectKey: string | null;
+  keyframeImageId: string | null;
   estimatedCostCredits: number | null;
   estimatedCostUsd: number | null;
   actualCostCredits: number | null;
@@ -130,6 +133,12 @@ const QUICK_OPTIONS = [
 ];
 
 const PIPELINE_STAGE_LABELS: Record<string, string> = {
+  [ILLUSTRATION_STAGE.imageOnly]: "画像の作成を準備中",
+  [ILLUSTRATION_STAGE.imageReview]: "画像の確認待ち",
+  [ILLUSTRATION_STAGE.videoOnly]: "承認済み画像で動画を準備中",
+  [ILLUSTRATION_STAGE.videoReview]: "動画の確認待ち",
+  [ILLUSTRATION_STAGE.videoApproved]: "動画承認済み",
+  [ILLUSTRATION_STAGE.videoRejected]: "動画不合格",
   preparing: "準備中",
   image_creating: "画像を作成中",
   image_quality_gate: "画像を確認中",
@@ -163,6 +172,8 @@ function formatDuration(seconds: number) {
 
 export function StoryboardEditor({
   projectId,
+  illustrationMode,
+  illustrationImages,
   targetDuration,
   finalDuration,
   hasCompletedRender,
@@ -174,6 +185,8 @@ export function StoryboardEditor({
   showTechnical,
 }: {
   projectId: string;
+  illustrationMode: boolean;
+  illustrationImages: IllustrationImage[];
   targetDuration: number;
   finalDuration: number;
   hasCompletedRender: boolean;
@@ -189,7 +202,7 @@ export function StoryboardEditor({
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState(blankScene());
   const [pending, setPending] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ scene?: EditorScene; instruction?: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ scene?: EditorScene; instruction?: string; step?: "image" | "video"; imageId?: string } | null>(null);
   const [submission, setSubmission] = useState<{ started: number; ids: string[] } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -231,6 +244,8 @@ export function StoryboardEditor({
   ).length;
   const needsNewScenes = (!hasCompletedRender && completedSceneCount < bodySceneIds.size) ||
     bodyScenes.some((scene) => !scene.selectedGenerationId && Date.parse(scene.updatedAt) > latestCompletedRenderAt);
+  const hasMissingBulkScenes = !illustrationMode || bodyScenes.some((scene) =>
+    scene.watchReference && (!scene.selectedGenerationId || !completedGenerationIds.has(scene.selectedGenerationId)));
   const activeSceneCount = new Set(activeGenerations.map((generation) => generation.sceneId)).size;
   const activeGeneration = activeGenerations[0];
   const activeScene = activeGeneration
@@ -400,7 +415,7 @@ export function StoryboardEditor({
 
   function startConfirmedGeneration(expectedStyle: "cinematic_real" | "animation") {
     if (!confirmation) return;
-    const { scene, instruction } = confirmation;
+    const { scene, instruction, step, imageId } = confirmation;
     setConfirmation(null);
     if (!scene) {
       void request(`/api/projects/${projectId}/generate-missing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedStyle }) }, {
@@ -415,7 +430,7 @@ export function StoryboardEditor({
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ instruction, expectedStyle }),
+        body: JSON.stringify({ instruction, expectedStyle, illustrationStep: step, imageId }),
       },
       {
         generation: true,
@@ -426,7 +441,7 @@ export function StoryboardEditor({
   }
   return (
     <>
-      {confirmation && <GenerationConfirmation projectId={projectId} sceneId={confirmation.scene?.id}
+      {confirmation && <GenerationConfirmation projectId={projectId} sceneId={confirmation.scene?.id} step={confirmation.step}
         close={() => setConfirmation(null)} confirm={startConfirmedGeneration} />}
       <section className="storyboard-ready-summary" role="status">
         <div>
@@ -481,7 +496,7 @@ export function StoryboardEditor({
           <button className="btn" disabled={pending} onClick={reconcileStoryBeats}>
             ナレーションと映像の一致を確認
           </button>
-          {needsNewScenes && (
+          {needsNewScenes && hasMissingBulkScenes && (
             <>
               <button
                 className="btn btn-primary"
@@ -489,7 +504,7 @@ export function StoryboardEditor({
                 onClick={() => setConfirmation({})}
               >
                 {pending && <span className="button-spinner" aria-hidden="true" />}
-                {pending ? "生成を開始しています…" : "未生成シーンを作る"}
+                {pending ? "生成を開始しています…" : illustrationMode ? "未作成の商品写真シーンを作る" : "未生成シーンを作る"}
               </button>
               <small className="primary-action-help">
                 画像をもとに各シーンを動画化します。完成まで数分かかる場合があります。
@@ -708,7 +723,7 @@ export function StoryboardEditor({
                               : ""}
                           </span>
                           <div className="nav-actions">
-                            {generation.status === "completed" && (
+                            {generation.status === "completed" && generation.outputObjectKey && (
                               <a
                                 className="btn"
                                 href={`/api/generations/${generation.id}/video`}
@@ -719,6 +734,8 @@ export function StoryboardEditor({
                               </a>
                             )}
                             {generation.status === "completed" &&
+                              generation.outputObjectKey &&
+                              (!illustrationMode || scene.watchReference || generation.pipelineStage === ILLUSTRATION_STAGE.videoApproved) &&
                               scene.selectedGenerationId !== generation.id && (
                                 <button
                                   className="btn"
@@ -750,8 +767,13 @@ export function StoryboardEditor({
                         : "映像の生成に失敗しました。もう一度お試しください。"}
                     </p>
                   )}
+                  {illustrationMode && !scene.watchReference && <IllustrationReview projectId={projectId} sceneId={scene.id}
+                    images={illustrationImages.filter((image) => image.sceneId === scene.id)}
+                    video={generations.filter((generation) => generation.outputObjectKey && generation.keyframeImageId && generation.pipelineStage.startsWith("illustration_video_")).map((generation) => ({ id: generation.id, stage: generation.pipelineStage, frameError: generation.errorCode === "REVIEW_FRAMES_UNAVAILABLE", imageId: generation.keyframeImageId }))[0]}
+                    busy={pending || awaitingJob || Boolean(activeGeneration)}
+                    start={(step, imageId, instruction) => setConfirmation({ scene, step, imageId, instruction: instruction?.trim() || undefined })} />}
                   <div className="card-actions">
-                    {!completedGeneration && !activeGeneration && (
+                    {(!illustrationMode || scene.watchReference) && !completedGeneration && !activeGeneration && (
                       <button
                         className="btn btn-secondary"
                         disabled={pending}
@@ -760,7 +782,7 @@ export function StoryboardEditor({
                         {generations.length > 0 ? "もう一度試す" : "映像を作る"}
                       </button>
                     )}
-                    {completedGeneration && !activeGeneration && (
+                    {(!illustrationMode || scene.watchReference) && completedGeneration && !activeGeneration && (
                       <button className="btn btn-secondary" onClick={() => setEditing(scene)}>
                         <WandSparkles size={14} /> 修正・再生成
                       </button>
@@ -872,7 +894,7 @@ export function StoryboardEditor({
                       })
                 }
               />
-              {editing &&
+               {editing && (!illustrationMode || editing.watchReference) &&
                 initialGenerations.some(
                   (generation) =>
                     generation.sceneId === editing.id && generation.status === "completed",

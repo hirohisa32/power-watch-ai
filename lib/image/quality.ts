@@ -18,10 +18,7 @@ export async function inspectKeyframe(bytes: Uint8Array) {
     checks: {
       verticalComposition: ratio >= 0.62 && ratio <= 0.7,
       productionResolution: width >= 900 && height >= 1300,
-      productEvidenceExcluded: true,
-      styleReferenceApplied: true,
-      characterReferenceApplied: true,
-      requiresHumanReviewOnVisibleAnatomyFailure: true,
+      supportedFormat: ["jpeg", "png", "webp"].includes(metadata.format ?? ""),
     },
   };
 }

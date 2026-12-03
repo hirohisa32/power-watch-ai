@@ -1,0 +1,52 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { VIDEO_REVIEW_POSITIONS } from "@/lib/image/illustration-review";
+
+const run = promisify(execFile);
+export const reviewFrameKey = (videoKey: string, index: number) =>
+  `${videoKey}.review-${index}.jpg`;
+
+export async function extractReviewFrames(bytes: Uint8Array, requestedDuration: number) {
+  const folder = await mkdtemp(path.join(tmpdir(), "watch-review-"));
+  const source = path.join(folder, "source.mp4");
+  const executable =
+    process.env.FFMPEG_PATH || path.join(process.cwd(), ".vercel-build-assets", "ffmpeg");
+  try {
+    await writeFile(source, bytes);
+    const frames = await Promise.allSettled(
+      VIDEO_REVIEW_POSITIONS.map(async (position, index) => {
+        const target = path.join(folder, `frame-${index}.jpg`);
+        await run(
+          executable,
+          [
+            "-nostdin",
+            "-v",
+            "error",
+            "-ss",
+            (requestedDuration * position).toFixed(3),
+            "-i",
+            source,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=540:-2",
+            "-q:v",
+            "3",
+            target,
+          ],
+          { timeout: 25_000, windowsHide: true },
+        );
+        return readFile(target);
+      }),
+    );
+    return frames.map((frame) => {
+      if (frame.status === "rejected") throw frame.reason;
+      return frame.value;
+    });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
