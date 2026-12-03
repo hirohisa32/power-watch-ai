@@ -24,6 +24,8 @@ import { resolveSystemVideoAssetSelection } from "@/lib/system-media/repository"
 import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { approvedIllustrationImage, ILLUSTRATION_STAGE, visualReviewSchema } from "@/lib/image/illustration-review";
 import { matchesIllustrationKeyframePrompt } from "@/lib/image/prompt";
+import { filmHandoff } from "@/lib/video/film-sequence";
+import type { FinalRenderInput } from "@/lib/render/types";
 
 export const metadata: Metadata = { title: "動画構成" };
 export const dynamic = "force-dynamic";
@@ -82,7 +84,11 @@ export default async function StoryboardPage({
     if (!scene || image.purpose === "character_reference" || !image.outputObjectKey ||
       !generations.some((generation) => generation.id === image.videoId && generation.pipelineStage === ILLUSTRATION_STAGE.imageReview)) return [];
     const review = visualReviewSchema.safeParse(image.qualityGate.visualReview);
-    const matches = matchesIllustrationKeyframePrompt(image.prompt, scene, project);
+    const handoff = scene.filmContinuity?.entryMode === "continuous"
+      ? filmHandoff(scene, active.scenes, generations, true) : null;
+    const matches = matchesIllustrationKeyframePrompt(image.prompt, scene, project) &&
+      (scene.filmContinuity?.entryMode !== "continuous" ||
+        Boolean(handoff?.outputObjectKey && image.referenceObjectKeys.includes(handoff.outputObjectKey)));
     return [{ id: image.id, sceneId: image.sceneId, decision: matches ? (review.data?.decision ?? "pending") : "stale",
       reason: matches ? (review.data?.reason ?? "") : "シーンの映像指示が更新されています",
       approved: matches && approvedIllustrationImage(image.qualityGate),
@@ -172,6 +178,7 @@ export default async function StoryboardPage({
           estimatedCost: render.estimatedCost,
           errorCode: render.errorCode,
           errorMessage: render.errorMessage,
+          narrationTimingReview: (render.renderInput as FinalRenderInput | null)?.filmNarrationTiming === "review",
           createdAt: render.createdAt.toISOString(),
         }))}
         showTechnical={isAdmin}

@@ -16,6 +16,7 @@ type RenderSummary = {
   estimatedCost: number;
   errorCode: string | null;
   errorMessage: string | null;
+  narrationTimingReview?: boolean;
   createdAt: string;
 };
 
@@ -127,6 +128,14 @@ export function FinalRenderPanel({
         <p className="success-feedback">
           <Check size={14} /> 最終動画が完成しました
         </p>
+      )}
+      {completed?.narrationTimingReview && (
+        <p className="hint" role="status">
+          音声と映像のタイミングを確認してください。音声は全文を収録しています。
+        </p>
+      )}
+      {renders[0]?.errorCode === "FILM_NARRATION_TOO_LONG" && (
+        <p className="error" role="alert">ナレーションが本編の尺を超えています。台本を短くするか、目標尺を見直してください。</p>
       )}
       {visibleRenders.length > 0 && (showTechnical || !completed) && (
         <div className="render-history">

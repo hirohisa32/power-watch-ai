@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FinalRenderInput } from "./types";
+import type { FilmSpeechEdit } from "./film-narration";
 import { SOUND_EFFECT_BY_PRESET } from "./plan";
 
 export type FfmpegRenderFiles = {
@@ -56,7 +57,7 @@ export function buildFfmpegArgs(
   const subtitle = `[base]subtitles=filename='${escapeFilterPath(files.subtitles)}':fontsdir='${escapeFilterPath(fontDirectory)}'[vout]`;
   const audioEnd = audioOffsetSeconds + bodyDuration;
   const audio = [
-    `[${narrationIndex}:a]atrim=start=${audioOffsetSeconds}:end=${audioEnd},asetpts=PTS-STARTPTS,apad,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=fltp:sample_rates=32000:channel_layouts=stereo,asplit=2[narrmix][side]`,
+    `[${narrationIndex}:a]atrim=start=${audioOffsetSeconds}:end=${audioEnd},asetpts=PTS-STARTPTS,apad=whole_dur=${bodyDuration},loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=fltp:sample_rates=32000:channel_layouts=stereo,asplit=2[narrmix][side]`,
     `[${bgmIndex}:a]atrim=start=${audioOffsetSeconds}:end=${audioEnd},asetpts=PTS-STARTPTS,highpass=f=35,lowpass=f=12000,loudnorm=I=-23:TP=-2:LRA=11${fadeBgmAtBodyEnd ? `,afade=t=out:st=${Math.max(0, bodyDuration - 1.5).toFixed(3)}:d=1.5` : ""},aformat=sample_fmts=fltp:sample_rates=32000:channel_layouts=stereo[bgm]`,
     `[bgm][side]sidechaincompress=threshold=0.02:ratio=5:attack=35:release=650:makeup=1[ducked]`,
     `[${seIndex}:a]highpass=f=40,lowpass=f=7000,volume=0.11[se]`,
@@ -151,8 +152,9 @@ export function buildSceneRetimeArgs(
   fps: number,
   sourceDuration: number,
   targetDuration: number,
+  keepOpeningMotion = false,
 ) {
-  const ratio = targetDuration / sourceDuration;
+  const ratio = keepOpeningMotion ? Math.max(1, targetDuration / sourceDuration) : targetDuration / sourceDuration;
   return [
     "-y",
     "-hide_banner",
@@ -322,6 +324,7 @@ export async function renderWithFfmpeg(
           input.fps,
           sourceDuration,
           scene.duration,
+          Boolean(scene.filmContinuity),
         ),
         180_000,
       );
@@ -751,6 +754,22 @@ export async function concatSpeechAudio(files: string[], output: string, duratio
     output,
   );
   await run(resolveFfmpegPath(), args, 120_000);
+}
+
+export async function placeFilmSpeech(source: string, output: string, edits: FilmSpeechEdit[]) {
+  if (!edits.length) throw new Error("AUDIO_SEGMENTS_REQUIRED");
+  const filters = [];
+  if (edits.length > 1)
+    filters.push(`[0:a]asplit=${edits.length}${edits.map((_, i) => `[in${i}]`).join("")}`);
+  filters.push(...edits.map(({ startMs, endMs, atMs }, i) =>
+    `[${edits.length === 1 ? "0:a" : `in${i}`}]atrim=start=${startMs / 1000}:end=${endMs / 1000},asetpts=PTS-STARTPTS,adelay=${atMs}:all=1[out${i}]`));
+  const label = edits.length === 1 ? "[out0]" : "[placed]";
+  if (edits.length > 1)
+    filters.push(`${edits.map((_, i) => `[out${i}]`).join("")}amix=inputs=${edits.length}:normalize=0${label}`);
+  await run(resolveFfmpegPath(), [
+    "-y", "-hide_banner", "-loglevel", "warning", "-i", source, "-filter_complex", filters.join(";"),
+    "-map", label, "-c:a", "pcm_s16le", output,
+  ], 120_000);
 }
 
 export function resolveFontDirectory() {

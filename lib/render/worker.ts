@@ -26,10 +26,12 @@ import { getDb } from "@/lib/db";
 import { apiUsage, audioRecords, bgmAssets, finalRenders, renderJobs } from "@/lib/db/schema";
 import { createReadUrl, uploadPrivateObject } from "@/lib/storage";
 import { createAssSubtitles } from "./ass";
-import { concatSpeechAudio, probeDurationMs, renderWithFfmpeg } from "./ffmpeg";
+import { concatSpeechAudio, placeFilmSpeech, probeDurationMs, renderWithFfmpeg } from "./ffmpeg";
+import { planFilmSpeech } from "./film-narration";
 import {
   narrationObjectKey,
   renderObjectKey,
+  effectiveSystemAssetDuration,
   scaleSceneDurationsToNarration,
   scaleTextOverlays,
 } from "./plan";
@@ -345,7 +347,25 @@ export async function processFinalRenderJob(
       narrationDurationMs =
         (await dependencies.probe(narrationPath)) ?? Math.round(bodyDuration * 1000);
     narrationAlignment ??= buildDurationFallbackAlignment(script, narrationDurationMs);
-    renderInput = synchronizeRenderInput(renderInput, narrationAlignment, narrationDurationMs);
+    let mixedNarrationPath = narrationPath;
+    const filmTimeline = renderInput.scenes.length > 0 && renderInput.scenes.every((scene) => scene.filmContinuity);
+    if (filmTimeline) {
+      const edits = planFilmSpeech(renderInput, narrationAlignment, narrationDurationMs);
+      if (edits) {
+        mixedNarrationPath = path.join(workDir, "placed-narration.wav");
+        await placeFilmSpeech(narrationPath, mixedNarrationPath, edits);
+      }
+      if (narrationDurationMs > Math.ceil(bodyDuration * 1000))
+        throw new Error("FILM_NARRATION_TOO_LONG");
+      renderInput = {
+        ...renderInput, alignment: narrationAlignment, subtitles: [],
+        filmNarrationTiming: edits ? "scene_aligned" : "review",
+        totalDuration: effectiveSystemAssetDuration(renderInput.openingAsset) +
+          bodyDuration + effectiveSystemAssetDuration(renderInput.endingAsset),
+      };
+    } else {
+      renderInput = synchronizeRenderInput(renderInput, narrationAlignment, narrationDurationMs);
+    }
     await db
       .update(finalRenders)
       .set({
@@ -403,13 +423,14 @@ export async function processFinalRenderJob(
       ending: endingPath,
       videos: videoPaths,
       videoDurations,
-      narration: narrationPath,
+      narration: mixedNarrationPath,
       bgm: bgmPath,
       subtitles: subtitlePath,
       output: outputPath,
     });
     const output = new Uint8Array(await readFile(outputPath));
     if (!output.length) throw new Error("FFMPEG_EMPTY_OUTPUT");
+    const renderedDurationMs = filmTimeline ? await dependencies.probe(outputPath) : null;
     stage = "render-upload";
     const outputKey = renderObjectKey(row.render.projectId, row.render.id);
     await dependencies.upload(outputKey, output, "video/mp4");
@@ -419,7 +440,7 @@ export async function processFinalRenderJob(
         .update(finalRenders)
         .set({
           status: "completed",
-          durationMs: renderInput.totalDuration * 1000,
+          durationMs: renderedDurationMs ?? Math.round(renderInput.totalDuration * 1000),
           outputObjectKey: outputKey,
           errorCode: null,
           errorMessage: null,
@@ -615,6 +636,11 @@ function renderError(stage: string, error: unknown) {
     return {
       code: "NARRATION_TOO_LONG",
       message: "NarrationがScene尺を大きく超えます。原稿を短くして再実行してください",
+    };
+  if (error instanceof Error && error.message === "FILM_NARRATION_TOO_LONG")
+    return {
+      code: "FILM_NARRATION_TOO_LONG",
+      message: "ナレーションが本編の尺を超えています。台本を短くするか、目標尺を見直してください。",
     };
   const map: Record<string, { code: string; message: string }> = {
     "audio-upload": { code: "R2_AUDIO_UPLOAD_FAILED", message: "NarrationのR2保存に失敗しました" },

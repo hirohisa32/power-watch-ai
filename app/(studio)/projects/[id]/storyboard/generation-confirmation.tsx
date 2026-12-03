@@ -11,6 +11,7 @@ type Preview = {
   finalDuration: number;
   bodyCount: number;
   targetCount: number;
+  targetIds: string[];
   photos: number;
   opening: string;
   ending: string;
@@ -35,7 +36,7 @@ export function GenerationConfirmation({
   step?: "image" | "video";
   motionOverride?: "runway";
   close: () => void;
-  confirm: (style: Preview["style"]) => void;
+  confirm: (style: Preview["style"], targetIds: string[]) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -80,7 +81,7 @@ export function GenerationConfirmation({
           {error}
         </p>
       )}
-      {!preview && !error && <p role="status">Runway残高と生成条件を確認中…</p>}
+      {!preview && !error && <p role="status">生成条件と見積もりを確認中…</p>}
       {preview && (
         <>
           <figure>
@@ -142,7 +143,7 @@ export function GenerationConfirmation({
           className="btn btn-primary"
           disabled={!canStart}
           onClick={() => {
-            if (preview && canStart) confirm(preview.style);
+            if (preview && canStart) confirm(preview.style, preview.targetIds);
           }}
         >
           確認して生成する

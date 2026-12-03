@@ -4,6 +4,8 @@ import { GenerationConfirmation } from "./generation-confirmation";
 import { IllustrationReview, type IllustrationImage } from "./illustration-review";
 import { ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
 import { sceneVisualMethod } from "@/lib/video/scene-visual-method";
+import { filmHandoff, readyIllustrationScenes } from "@/lib/video/film-sequence";
+import type { FilmContinuity } from "@/lib/storyboard/film-continuity";
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -38,6 +40,7 @@ type EditorScene = {
   visualSubject: string | null;
   historicalPeriod: string | null;
   characterId: string | null;
+  filmContinuity?: FilmContinuity | null;
   productPhotoRole: string | null;
   visualType: string | null;
   visualRelevanceScore: number | null;
@@ -247,6 +250,7 @@ export function StoryboardEditor({
     bodyScenes.some((scene) => !scene.selectedGenerationId && Date.parse(scene.updatedAt) > latestCompletedRenderAt);
   const hasMissingBulkScenes = !illustrationMode || bodyScenes.some((scene) =>
     scene.watchReference && (!scene.selectedGenerationId || !completedGenerationIds.has(scene.selectedGenerationId)));
+  const readyImages = illustrationMode ? readyIllustrationScenes(bodyScenes, initialGenerations).length : 0;
   const activeSceneCount = new Set(activeGenerations.map((generation) => generation.sceneId)).size;
   const activeGeneration = activeGenerations[0];
   const activeScene = activeGeneration
@@ -414,15 +418,15 @@ export function StoryboardEditor({
     setConfirmation({ scene, instruction });
   }
 
-  function startConfirmedGeneration(expectedStyle: "cinematic_real" | "animation") {
+  function startConfirmedGeneration(expectedStyle: "cinematic_real" | "animation", confirmedSceneIds: string[]) {
     if (!confirmation) return;
     const { scene, instruction, step, imageId, motionOverride } = confirmation;
     setConfirmation(null);
     if (!scene) {
-      void request(`/api/projects/${projectId}/generate-missing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedStyle }) }, {
+      void request(`/api/projects/${projectId}/generate-missing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedStyle, step, confirmedSceneIds }) }, {
         generation: true,
-        started: "映像生成を開始しています。対象シーンを確認中です。",
-        completed: (body) => `映像生成を受け付けました。${Number(body.queued ?? 0)}シーンを処理します。`,
+        started: step === "image" ? "画像の作成を受け付けています。" : "映像生成を開始しています。対象シーンを確認中です。",
+        completed: (body) => `${Number(body.queued ?? 0)}シーンの${step === "image" ? "画像作成" : "映像生成"}を受け付けました。`,
       });
       return;
     }
@@ -497,6 +501,12 @@ export function StoryboardEditor({
           <button className="btn" disabled={pending} onClick={reconcileStoryBeats}>
             ナレーションと映像の一致を確認
           </button>
+          {readyImages > 0 && needsNewScenes && (
+            <button className="btn btn-primary" disabled={pending || awaitingJob || total !== targetDuration}
+              onClick={() => setConfirmation({ step: "image" })}>
+              準備できる画像を作る（{readyImages}）
+            </button>
+          )}
           {needsNewScenes && hasMissingBulkScenes && (
             <>
               <button
@@ -652,6 +662,8 @@ export function StoryboardEditor({
             ? allGenerations.filter((generation) => generation.status !== "failed")
             : allGenerations;
           const activeGeneration = activeGenerations.find((generation) => generation.sceneId === scene.id);
+          const waitingForPrevious = scene.filmContinuity?.entryMode === "continuous" &&
+            !filmHandoff(scene, bodyScenes, initialGenerations, illustrationMode);
           return (
             <article className="scene-card" key={scene.id}>
               <div className="scene-number">
@@ -692,6 +704,19 @@ export function StoryboardEditor({
                     {[scene.year, scene.location].filter(Boolean).join(" · ") || "—"}
                   </div>
                 </div>
+                {scene.filmContinuity && (
+                  <details className="scene-copy">
+                    <summary>演出と前後のつながり</summary>
+                    <p>{scene.filmContinuity.purpose}</p>
+                    <p>開始　{scene.filmContinuity.startsWith}</p>
+                    <p>行動　{scene.filmContinuity.action}（{scene.filmContinuity.emotionIn} → {scene.filmContinuity.emotionOut}）</p>
+                    <p>終了　{scene.filmContinuity.endsWith}</p>
+                    <p>次の場面へ　{scene.filmContinuity.transition}</p>
+                  </details>
+                )}
+                {waitingForPrevious && (
+                  <p className="hint" role="status">直前のシーンの映像を先に確定してください。映像の最後を引き継いで、このシーンを作成します。</p>
+                )}
                 <div className="generation-panel">
                   <div className="generation-head">
                     <span>生成動画</span>
@@ -771,14 +796,14 @@ export function StoryboardEditor({
                   {illustrationMode && !scene.watchReference && <IllustrationReview projectId={projectId} sceneId={scene.id}
                     images={illustrationImages.filter((image) => image.sceneId === scene.id)}
                     video={generations.filter((generation) => generation.outputObjectKey && generation.keyframeImageId && generation.pipelineStage.startsWith("illustration_video_")).map((generation) => ({ id: generation.id, stage: generation.pipelineStage, frameError: generation.errorCode === "REVIEW_FRAMES_UNAVAILABLE", imageId: generation.keyframeImageId }))[0]}
-                    busy={pending || awaitingJob || Boolean(activeGeneration)}
+                    busy={pending || awaitingJob || Boolean(activeGeneration) || Boolean(waitingForPrevious)}
                     allowRunwayOverride={sceneVisualMethod(scene, "animation") !== "runway"}
                     start={(step, imageId, instruction, motionOverride) => setConfirmation({ scene, step, imageId, motionOverride, instruction: instruction?.trim() || undefined })} />}
                   <div className="card-actions">
                     {(!illustrationMode || scene.watchReference) && !completedGeneration && !activeGeneration && (
                       <button
                         className="btn btn-secondary"
-                        disabled={pending}
+                        disabled={pending || Boolean(waitingForPrevious)}
                         onClick={() => generateScene(scene, generations.length > 0)}
                       >
                         {generations.length > 0 ? "もう一度試す" : "映像を作る"}

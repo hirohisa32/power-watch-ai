@@ -18,6 +18,7 @@ import { imageGenerationConfig } from "@/lib/image/config";
 import { characterKeyForScene } from "@/lib/image/prompt";
 import { illustrationStyleReferencePreview } from "@/lib/image/style-reference";
 import { sceneVisualMethod, sceneVisualMethodLabel } from "@/lib/video/scene-visual-method";
+import { filmHandoff, readyIllustrationScenes } from "@/lib/video/film-sequence";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -56,10 +57,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         ),
     ]);
     const body = (active?.scenes ?? []).filter((scene) => !isFixedOpeningScene(scene));
-    const targets = body.filter((scene) => (sceneId || project.style !== "animation" || scene.watchReference) && (
+    const batchImage = !sceneId && step === "image" && project.style === "animation";
+    const targets = batchImage ? readyIllustrationScenes(body, generations) : body.filter((scene) => (sceneId || project.style !== "animation" || scene.watchReference) && (
       sceneId
         ? scene.id === sceneId
-        : !generations.some(
+        : (scene.watchReference || scene.filmContinuity?.entryMode !== "continuous" ||
+          Boolean(filmHandoff(scene, body, generations, project.style === "animation"))) && !generations.some(
             (generation) =>
               generation.sceneId === scene.id &&
               (["queued", "generating"].includes(generation.status) ||
@@ -98,6 +101,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       finalDuration: project.targetDuration,
       bodyCount: body.length,
       targetCount: targets.length,
+      targetIds: targets.map((scene) => scene.id),
       photos: photos[0]?.count ?? 0,
       opening: opening?.displayName ?? "なし",
       ending: ending?.displayName ?? "なし",

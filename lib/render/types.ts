@@ -1,5 +1,6 @@
 import type { SubtitleCue } from "@/lib/audio/timing";
 import type { DialogueLine, VoiceAssignment } from "@/lib/audio/voices";
+import type { FilmContinuity } from "@/lib/storyboard/film-continuity";
 
 export type RenderScene = {
   sceneId: string;
@@ -8,6 +9,7 @@ export type RenderScene = {
   preset: string;
   storyPhase?: string | null;
   transition?: string;
+  filmContinuity?: FilmContinuity | null;
   duration: number;
   narration: string;
   narrationSegmentId?: string | null;
@@ -66,6 +68,7 @@ export type FinalRenderInput = {
   openingAsset: RenderSystemAsset | null;
   endingAsset: RenderSystemAsset | null;
   alignment?: import("@/lib/audio/timing").NarrationAlignmentData | null;
+  filmNarrationTiming?: "scene_aligned" | "review";
   assetReview?: Array<{
     sceneId: string;
     storyBeatId: string | null;

@@ -134,6 +134,7 @@ export async function createFinalRenderJob(input: { projectId: string; userId: s
         preset: row.scene.preset,
         storyPhase: row.scene.storyPhase,
         transition: row.scene.transition,
+        filmContinuity: row.scene.filmContinuity,
         duration: row.scene.duration,
         narration: row.scene.narration,
         narrationSegmentId: row.scene.narrationSegmentId,

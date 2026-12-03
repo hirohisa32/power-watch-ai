@@ -19,6 +19,7 @@ import { PRODUCT_EVIDENCE_MODEL, PRODUCT_EVIDENCE_PROVIDER } from "./product-pho
 import { approvedIllustrationImage, ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
 import { matchesIllustrationKeyframePrompt } from "@/lib/image/prompt";
 import { EDITORIAL_MOTION_PROVIDER, editorialMotionModel, sceneVisualMethod } from "./scene-visual-method";
+import { filmHandoff } from "./film-sequence";
 
 export class GenerationRequestError extends Error {
   name = "GenerationRequestError";
@@ -33,6 +34,7 @@ export async function createGenerationJob(input: {
   illustrationStep?: "image" | "video";
   imageId?: string;
   motionOverride?: "runway";
+  firstAttemptOnly?: boolean;
 }) {
   const db = getDb();
   return db.transaction(async (transaction) => {
@@ -80,6 +82,33 @@ export async function createGenerationJob(input: {
       .limit(1);
     if (active.length) throw new GenerationRequestError("このSceneは生成処理中です");
 
+    if (input.illustrationStep === "image" && owned.scene.filmContinuity && owned.scene.characterId) {
+      const [sameCharacterJob] = await transaction.select({ id: videoGenerations.id })
+        .from(videoGenerations).innerJoin(scenes, eq(scenes.id, videoGenerations.sceneId))
+        .where(and(
+          eq(scenes.storyboardId, owned.scene.storyboardId),
+          eq(scenes.characterId, owned.scene.characterId),
+          inArray(videoGenerations.status, ["queued", "generating"]),
+        )).limit(1);
+      if (sameCharacterJob)
+        throw new GenerationRequestError("同じ人物の参照画像を準備中です。先に開始した画像の作成後に続けてください");
+    }
+
+    const illustration = !owned.scene.watchReference && owned.project.style === "animation";
+    let handoffKey: string | null | undefined;
+    if (owned.scene.filmContinuity?.entryMode === "continuous" && !owned.scene.watchReference) {
+      const [prior] = await transaction.select({ scene: scenes, generation: videoGenerations })
+        .from(scenes).innerJoin(videoGenerations, eq(videoGenerations.id, scenes.selectedGenerationId))
+        .where(and(
+          eq(scenes.storyboardId, owned.scene.storyboardId),
+          eq(scenes.order, owned.scene.order - 1),
+          eq(videoGenerations.projectId, input.projectId),
+        )).limit(1);
+      handoffKey = prior && filmHandoff(owned.scene, [prior.scene], [prior.generation], illustration)?.outputObjectKey;
+      if (!handoffKey)
+        throw new GenerationRequestError("先に直前のシーンの映像を確定してください。確定した映像の最後からこのシーンを作成します");
+    }
+
     const matchingAssets = owned.scene.watchReference
       ? await transaction
           .select()
@@ -100,9 +129,10 @@ export async function createGenerationJob(input: {
       .select({ version: max(videoGenerations.version) })
       .from(videoGenerations)
       .where(eq(videoGenerations.sceneId, input.sceneId));
+    if (input.firstAttemptOnly && latest.version != null)
+      throw new GenerationRequestError("このシーンはすでに作成を開始しています");
     const version = (latest.version ?? 0) + 1;
     const productEvidence = owned.scene.watchReference;
-    const illustration = !productEvidence && owned.project.style === "animation";
     if (illustration !== Boolean(input.illustrationStep))
       throw new GenerationRequestError("イラスト調はシーンごとに画像を作成・承認してから動画を作成してください");
     let keyframeImageId: string | undefined;
@@ -114,6 +144,7 @@ export async function createGenerationJob(input: {
       )).limit(1);
       if (!image?.outputObjectKey || image.purpose === "character_reference" ||
         !approvedIllustrationImage(image.qualityGate) ||
+        (handoffKey && !image.referenceObjectKeys.includes(handoffKey)) ||
         !matchesIllustrationKeyframePrompt(image.prompt, owned.scene, owned.project))
         throw new GenerationRequestError("このシーンの承認済み画像を選択してください");
       keyframeImageId = image.id;

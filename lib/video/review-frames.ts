@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { VIDEO_REVIEW_POSITIONS } from "@/lib/image/illustration-review";
+import { probeDurationMs } from "@/lib/render/ffmpeg";
 
 const run = promisify(execFile);
 export const reviewFrameKey = (videoKey: string, index: number) =>
@@ -17,8 +18,12 @@ export async function extractFilmEndpoint(bytes: Uint8Array, usedDuration: numbe
     process.env.FFMPEG_PATH || path.join(process.cwd(), ".vercel-build-assets", "ffmpeg");
   try {
     await writeFile(source, bytes);
+    const sourceDurationMs = await probeDurationMs(source);
+    if (!sourceDurationMs || !Number.isFinite(usedDuration) || usedDuration <= 0)
+      throw new Error("CONTINUITY_SOURCE_DURATION_UNAVAILABLE");
+    const endpoint = Math.min(sourceDurationMs / 1000, usedDuration);
     await run(executable, [
-      "-nostdin", "-v", "error", "-ss", Math.max(0, usedDuration - 0.084).toFixed(3), "-i", source,
+      "-nostdin", "-v", "error", "-ss", Math.max(0, endpoint - 0.084).toFixed(3), "-i", source,
       "-frames:v", "1", "-vf", "scale=720:-2", "-q:v", "3", target,
     ], { timeout: 25_000, windowsHide: true });
     return await readFile(target);
