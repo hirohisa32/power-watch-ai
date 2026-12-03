@@ -1,3 +1,5 @@
+import { illustrationSceneDirection } from "../image/prompt";
+
 export type VideoPromptScene = {
   preset?: string;
   title?: string;
@@ -38,6 +40,8 @@ export function buildVideoPrompt(
   regenerationInstruction?: string,
 ) {
   const short = (value: string, max: number) => value.slice(0, max);
+  const drawnScene = style === "animation" && !scene.watchReference;
+  const sceneDirection = (value: string) => drawnScene ? illustrationSceneDirection(value) : value;
   const styleDirection =
     style === "animation" && !scene.watchReference
       ? "Preserve the approved drawing: tapered ink contours, matte gouache value planes, paper texture and simplified shapes in every frame. Move painted layers gently; no live-action texture, photorealism or 3D reconstruction."
@@ -52,10 +56,10 @@ export function buildVideoPrompt(
   const presetQuality = scene.preset ? QUALITY_BY_PRESET[scene.preset] : undefined;
   const direction = [
     productConstraint,
-    regenerationInstruction ? `Revision instruction: ${short(regenerationInstruction, 100)}` : "",
+    regenerationInstruction ? `Revision instruction: ${short(sceneDirection(regenerationInstruction), 100)}` : "",
     presetQuality,
     styleDirection,
-    `Camera: ${short(scene.camera, 40)}; shot: ${short(scene.shotType, 40)}; light: ${short(scene.lighting, 40)}; motion: ${short(scene.motion, 40)}; color: ${short(scene.colorMood, 40)}; ${scene.duration} seconds.`,
+    `Camera: ${short(sceneDirection(scene.camera), 40)}; shot: ${short(sceneDirection(scene.shotType), 40)}; light: ${short(sceneDirection(scene.lighting), 40)}; motion: ${short(sceneDirection(scene.motion), 40)}; color: ${short(sceneDirection(scene.colorMood), 40)}; ${scene.duration} seconds.`,
     scene.transition ? `End transition: ${short(scene.transition, 48)}.` : "",
     scene.preset === "HistoricalCharacter"
       ? `Character key: ${short(`${scene.title ?? "recurring character"}; ${scene.visualDescription ?? ""}`, 80)}. Keep face, age, hair, build, wardrobe and palette identical.`
@@ -67,7 +71,7 @@ export function buildVideoPrompt(
   // Runway caps promptText at 1,000 UTF-16 units. Keep all control and product
   // identity clauses intact, then use the remaining budget for the visual prompt.
   const visualBudget = Math.max(0, 999 - direction.length);
-  const visual = short(scene.visualPrompt, visualBudget);
+  const visual = short(sceneDirection(scene.visualPrompt), visualBudget);
   if (style === "animation" && !scene.watchReference) return `${direction}${visual ? ` ${visual}` : ""}`.slice(0, 1000);
   return `${visual}${visual ? " " : ""}${direction}`.slice(0, 1000);
 }

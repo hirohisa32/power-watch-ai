@@ -12,11 +12,18 @@ export class OpenAIImageGenerationProvider implements ImageGenerationProvider {
   readonly name = "openai";
   readonly model = imageGenerationConfig().model;
 
+  constructor(private readonly options: { maxRetries?: number; fetch?: typeof fetch } = {}) {}
+
   async generate(input: ImageGenerationInput): Promise<ImageGenerationResult> {
     if (!process.env.OPENAI_API_KEY)
       throw new ImageGenerationProviderError("OPENAI_API_KEYが設定されていません", "NOT_CONFIGURED");
     const config = imageGenerationConfig();
-    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 120_000, maxRetries: 1 });
+    const client = new OpenAI({
+      apiKey: process.env.OPENAI_API_KEY,
+      timeout: 120_000,
+      maxRetries: this.options.maxRetries ?? 1,
+      fetch: this.options.fetch,
+    });
     try {
       const common = {
         model: config.model,

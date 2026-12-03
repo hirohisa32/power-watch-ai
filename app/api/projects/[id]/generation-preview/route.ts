@@ -16,6 +16,7 @@ import { listSceneGenerations } from "@/lib/video/repository";
 import { apiError } from "@/lib/http";
 import { imageGenerationConfig } from "@/lib/image/config";
 import { characterKeyForScene } from "@/lib/image/prompt";
+import { illustrationStyleReferencePreview } from "@/lib/image/style-reference";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -82,6 +83,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       ...estimate,
       balance,
       style: project.style,
+      illustrationReferencePreview: project.style === "animation" ? illustrationStyleReferencePreview() : null,
+      usesIllustrationReference: project.style === "animation" && estimate.storyCount > 0 && step !== "video",
       finalDuration: project.targetDuration,
       bodyCount: body.length,
       targetCount: targets.length,

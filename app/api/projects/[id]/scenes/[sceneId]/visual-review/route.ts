@@ -22,7 +22,7 @@ import {
   visualReviewSchema,
 } from "@/lib/image/illustration-review";
 import { reviewFrameKey } from "@/lib/video/review-frames";
-import { buildAnimationKeyframePrompt, characterKeyForScene } from "@/lib/image/prompt";
+import { matchesIllustrationKeyframePrompt } from "@/lib/image/prompt";
 
 type Context = { params: Promise<{ id: string; sceneId: string }> };
 const filter = z.object({
@@ -168,16 +168,9 @@ export async function POST(request: Request, { params }: Context) {
         image.generation.pipelineStage !== ILLUSTRATION_STAGE.imageReview
       )
         return NextResponse.json({ error: "確認対象の画像がありません" }, { status: 409 });
-      const currentPrompt = buildAnimationKeyframePrompt(
-        context.scene,
-        characterKeyForScene(context.scene),
-        context.project,
-        "animation",
-      );
       if (
         input.decision === "approved" &&
-        image.image.prompt !== currentPrompt &&
-        !image.image.prompt.startsWith(`${currentPrompt}\nReview correction: `)
+        !matchesIllustrationKeyframePrompt(image.image.prompt, context.scene, context.project)
       )
         return NextResponse.json(
           { error: "映像指示が変更されました。変更後に作成した画像を確認してください" },

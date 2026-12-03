@@ -29,6 +29,23 @@ export const ANIMATION_STYLE_BIBLE = [
   "readable drawing at thumbnail size; no live action, camera-captured texture, photographic skin pores, ray-traced gloss, 3D CG, chibi or game art",
 ].join(", ");
 
+export const ILLUSTRATION_TECHNIQUE = [
+  "Draw foreground edges with broken tapered charcoal strokes; use thinner interior strokes and leave distant contours partly open",
+  "Block each object into a matte gouache midtone, a warm-lit plane and a cool shadow plane; use short dry-brush overlaps instead of soft lens gradients",
+  "Put sparse hatch marks only at overlaps; drag a near-dry brush over the paper for small irregular pigment gaps",
+  "Build the same simplified planes into skin, cloth, pavement and architecture; retain readable adult proportions and believable perspective",
+].join(". ");
+
+export const STYLE_REFERENCE_DIRECTION =
+  "If a technique study is supplied, use it only for stroke, edge, pigment, paper and separation of values. Do not copy its subject, palette, location, lighting direction or composition.";
+
+export function illustrationSceneDirection(value: string) {
+  return value
+    .replace(/\b(?:never pure |non[- ]|avoid |no )?(?:photo[- ]?realism|photo[- ]?realistic|camera[- ]captured|live[- ]action)(?:\s+(?:style|look|footage|texture))?\b/giu, "drawn editorial illustration")
+    .replace(/\b(?:restrained )?(?:cinematic )?historical[- ]documentary(?:\s+(?:style|look|finish))?/giu, "restrained historical editorial illustration")
+    .replace(/(?:フォトリアリスティック|フォトリアル|写真のような|実写風|実写調|実写映像)(?:を避ける|にしない|ではない)?/gu, "手描きイラスト");
+}
+
 export const CINEMATIC_REAL_STYLE_BIBLE = [
   "premium cinematic documentary still photographed for a luxury watch film",
   "photorealistic people and environments, natural skin and hands, restrained period-authentic production design",
@@ -101,18 +118,24 @@ export function buildAnimationKeyframePrompt(
   characterKey: CharacterKey | null,
   project: ProjectStoryContext = { title: "Gold Khanjar", script: "Oman Gold Khanjar" },
   style: "animation" | "cinematic_real" = "animation",
+  illustration: { styleReference?: boolean; explicitTechnique?: boolean; legacy?: boolean } = { styleReference: true },
 ) {
+  const useIllustration = style === "animation";
+  const sceneDirection = (value: string) =>
+    useIllustration && !illustration.legacy ? illustrationSceneDirection(value) : value;
   return [
-    style === "animation" ? ANIMATION_STYLE_BIBLE : CINEMATIC_REAL_STYLE_BIBLE,
+    useIllustration ? ANIMATION_STYLE_BIBLE : CINEMATIC_REAL_STYLE_BIBLE,
+    useIllustration && illustration.styleReference ? STYLE_REFERENCE_DIRECTION : "",
+    useIllustration && illustration.explicitTechnique ? ILLUSTRATION_TECHNIQUE : "",
     characterKey
       ? `Preserve the supplied ${characterKey} reference exactly: ${characterBibleForProject(characterKey, project, scene)}`
       : "No new identifiable lead character unless the story explicitly requires one",
     `Project story boundary: ${project.title}. Never import characters, clothing, geography, architecture, symbols, or visual language from another project.`,
     `Story scene ${scene.order}: ${scene.title}`,
-    scene.visualDescription,
-    scene.visualPrompt,
+    sceneDirection(scene.visualDescription),
+    sceneDirection(scene.visualPrompt),
     style === "animation" ? "Interpret the shot and lighting notes as painting composition only. All subjects and backgrounds remain visibly drawn in ink and matte gouache; never simulate live-action footage." : "",
-    `Camera: ${scene.camera}; shot: ${scene.shotType}; lighting: ${scene.lighting}; palette: ${scene.colorMood}`,
+    `Camera: ${sceneDirection(scene.camera)}; shot: ${sceneDirection(scene.shotType)}; lighting: ${sceneDirection(scene.lighting)}; palette: ${sceneDirection(scene.colorMood)}`,
     scene.year ? `Era: ${scene.year}` : "",
     scene.location ? `Location: ${scene.location}` : "",
     "One shot, one clear action. Silent acting, closed mouth, restrained pose, natural hands. Leave safe margins for 9:16 social video.",
@@ -120,4 +143,16 @@ export function buildAnimationKeyframePrompt(
   ]
     .filter(Boolean)
     .join(". ");
+}
+
+export function matchesIllustrationKeyframePrompt(
+  savedPrompt: string,
+  scene: KeyframeScene,
+  project: ProjectStoryContext,
+) {
+  const character = characterKeyForScene(scene);
+  const matches = (prompt: string) =>
+    savedPrompt === prompt || savedPrompt.startsWith(`${prompt}\nReview correction: `);
+  return matches(buildAnimationKeyframePrompt(scene, character, project, "animation")) ||
+    matches(buildAnimationKeyframePrompt(scene, character, project, "animation", { legacy: true }));
 }

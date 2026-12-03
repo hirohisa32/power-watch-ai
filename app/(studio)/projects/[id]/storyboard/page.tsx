@@ -23,7 +23,7 @@ import {
 import { resolveSystemVideoAssetSelection } from "@/lib/system-media/repository";
 import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { approvedIllustrationImage, ILLUSTRATION_STAGE, visualReviewSchema } from "@/lib/image/illustration-review";
-import { buildAnimationKeyframePrompt, characterKeyForScene } from "@/lib/image/prompt";
+import { matchesIllustrationKeyframePrompt } from "@/lib/image/prompt";
 
 export const metadata: Metadata = { title: "動画構成" };
 export const dynamic = "force-dynamic";
@@ -82,8 +82,7 @@ export default async function StoryboardPage({
     if (!scene || image.purpose === "character_reference" || !image.outputObjectKey ||
       !generations.some((generation) => generation.id === image.videoId && generation.pipelineStage === ILLUSTRATION_STAGE.imageReview)) return [];
     const review = visualReviewSchema.safeParse(image.qualityGate.visualReview);
-    const currentPrompt = buildAnimationKeyframePrompt(scene, characterKeyForScene(scene), project, "animation");
-    const matches = image.prompt === currentPrompt || image.prompt.startsWith(`${currentPrompt}\nReview correction: `);
+    const matches = matchesIllustrationKeyframePrompt(image.prompt, scene, project);
     return [{ id: image.id, sceneId: image.sceneId, decision: matches ? (review.data?.decision ?? "pending") : "stale",
       reason: matches ? (review.data?.reason ?? "") : "シーンの映像指示が更新されています",
       approved: matches && approvedIllustrationImage(image.qualityGate),

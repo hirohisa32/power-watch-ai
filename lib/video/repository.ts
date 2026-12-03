@@ -17,7 +17,7 @@ import { pickReferenceAssetIds } from "./orchestration";
 import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { PRODUCT_EVIDENCE_MODEL, PRODUCT_EVIDENCE_PROVIDER } from "./product-photo";
 import { approvedIllustrationImage, ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
-import { buildAnimationKeyframePrompt, characterKeyForScene } from "@/lib/image/prompt";
+import { matchesIllustrationKeyframePrompt } from "@/lib/image/prompt";
 
 export class GenerationRequestError extends Error {
   name = "GenerationRequestError";
@@ -112,10 +112,9 @@ export async function createGenerationJob(input: {
         eq(imageGenerationAudits.id, input.imageId), eq(imageGenerationAudits.projectId, input.projectId),
         eq(imageGenerationAudits.sceneId, input.sceneId), eq(imageGenerationAudits.status, "completed"),
       )).limit(1);
-      const currentPrompt = buildAnimationKeyframePrompt(owned.scene, characterKeyForScene(owned.scene), owned.project, "animation");
       if (!image?.outputObjectKey || image.purpose === "character_reference" ||
         !approvedIllustrationImage(image.qualityGate) ||
-        (image.prompt !== currentPrompt && !image.prompt.startsWith(`${currentPrompt}\nReview correction: `)))
+        !matchesIllustrationKeyframePrompt(image.prompt, owned.scene, owned.project))
         throw new GenerationRequestError("このシーンの承認済み画像を選択してください");
       keyframeImageId = image.id;
     }

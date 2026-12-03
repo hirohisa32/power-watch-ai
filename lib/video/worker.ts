@@ -20,9 +20,11 @@ import {
   buildAnimationKeyframePrompt,
   buildCharacterReferencePrompt,
   characterKeyForScene,
+  illustrationSceneDirection,
   type CharacterKey,
 } from "@/lib/image/prompt";
 import { inspectKeyframe } from "@/lib/image/quality";
+import { createIllustrationStyleReference } from "@/lib/image/style-reference";
 import type { ImageGenerationProvider, ImagePurpose, ImageReference } from "@/lib/image/types";
 import { creditsToUsd } from "./cost";
 import { videoConfig } from "./config";
@@ -535,6 +537,9 @@ async function ensureAnimationKeyframe(
   const characterKey = characterKeyForScene(context.scene);
   const references: ImageReference[] = [];
   const referenceObjectKeys: string[] = [];
+  const styleReference = context.project.style === "animation"
+    ? await createIllustrationStyleReference()
+    : null;
   if (characterKey) {
     const characterPrompt = buildCharacterReferencePrompt(characterKey,
       { title: context.project.title, script: context.project.script }, context.scene, context.project.style);
@@ -569,6 +574,10 @@ async function ensureAnimationKeyframe(
       referenceObjectKeys.push(character.outputObjectKey);
     }
   }
+  if (styleReference) {
+    references.push(styleReference.reference);
+    referenceObjectKeys.push(styleReference.id);
+  }
   const purpose = keyframePurpose(context.scene.preset);
   const keyframe = await generateAuditedImage({
     row,
@@ -579,7 +588,7 @@ async function ensureAnimationKeyframe(
       characterKey,
       { title: context.project.title, script: context.project.script },
       context.project.style,
-    ) + (context.project.style === "animation" && row.generation.regenerationInstruction ? `\nReview correction: ${row.generation.regenerationInstruction}` : ""),
+    ) + (context.project.style === "animation" && row.generation.regenerationInstruction ? `\nReview correction: ${illustrationSceneDirection(row.generation.regenerationInstruction)}` : ""),
     characterKey,
     references,
     referenceObjectKeys,

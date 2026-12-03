@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 
 type Preview = {
   style: "cinematic_real" | "animation";
+  illustrationReferencePreview: string | null;
+  usesIllustrationReference: boolean;
   finalDuration: number;
   bodyCount: number;
   targetCount: number;
@@ -77,18 +79,17 @@ export function GenerationConfirmation({
         <>
           <figure>
             <Image
-              src={
-                preview.style === "animation"
-                  ? "/client-final/gold-khanjar-v2/keyframes/04-asprey-london.png"
-                  : "/production-tests/gold-khanjar/1.jpg"
-              }
+              src={preview.illustrationReferencePreview ?? "/production-tests/gold-khanjar/1.jpg"}
+              unoptimized={Boolean(preview.illustrationReferencePreview)}
               width={168}
               height={144}
               alt="選択中の画風の参考素材"
               style={{ objectFit: "contain" }}
             />
             <figcaption>
-              画風の参考素材 · {preview.style === "animation" ? "イラスト調" : "実写調"}
+              {preview.usesIllustrationReference
+                ? "イラスト調 · 画像生成に使う描画技法の見本"
+                : `画風の参考素材 · ${preview.style === "animation" ? "イラスト調" : "実写調"}`}
             </figcaption>
           </figure>
           <dl>
