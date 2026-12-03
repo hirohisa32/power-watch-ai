@@ -9,7 +9,9 @@ import { VercelVideoJobQueue } from "@/lib/video/queue";
 import { createGenerationJob, markEnqueueFailed } from "@/lib/video/repository";
 import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { ensureRunwayCredits } from "@/lib/video/balance";
-import { estimateVideoCost, providerDurationForScene } from "@/lib/video/cost";
+import { estimateSceneBatch } from "@/lib/video/project-settings";
+import { modelForStyle, videoConfig } from "@/lib/video/config";
+import { z } from "zod";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -17,6 +19,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
     const { id } = await params;
+    const { expectedStyle } = z.object({ expectedStyle: z.enum(["cinematic_real", "animation"]).optional() }).parse(await request.json().catch(() => ({})));
     const db = getDb();
     const candidates = await db
       .select({
@@ -26,6 +29,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         duration: scenes.duration,
         watchReference: scenes.watchReference,
         selectedGenerationId: scenes.selectedGenerationId,
+        style: projects.style,
       })
       .from(scenes)
       .innerJoin(projects, eq(projects.id, scenes.projectId))
@@ -35,6 +39,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       );
     if (!candidates.length)
       return NextResponse.json({ error: "Storyboardが見つかりません" }, { status: 404 });
+    if (expectedStyle && candidates[0].style !== expectedStyle)
+      return NextResponse.json({ error: "画風が変更されました。画面を更新して生成条件を確認してください" }, { status: 409 });
     const existing = await db
       .select({
         id: videoGenerations.id,
@@ -59,20 +65,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         !activeSceneIds.has(item.id) &&
         (!item.selectedGenerationId || !completedGenerationIds.has(item.selectedGenerationId)),
     );
-    const requiredCredits = targets.reduce(
-      (sum, scene) =>
-        sum +
-        (scene.watchReference
-          ? 0
-          : (estimateVideoCost("gen4.5", providerDurationForScene(scene.duration)).credits ?? 0)),
-      0,
-    );
+    const requiredCredits = estimateSceneBatch(targets, modelForStyle(candidates[0].style), videoConfig().creditCostUsd).credits;
+    if (requiredCredits === null) return NextResponse.json({ error: "生成費用を確認できませんでした" }, { status: 409 });
     await ensureRunwayCredits(requiredCredits);
     for (const scene of targets) {
       const created = await createGenerationJob({
         projectId: id,
         sceneId: scene.id,
         userId: user.id,
+        expectedStyle: candidates[0].style,
       });
       try {
         await queue.enqueue({ jobId: created.job.id, cycle: 0 });

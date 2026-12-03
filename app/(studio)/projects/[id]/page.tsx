@@ -5,7 +5,11 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { assets, bgmAssets, projects, systemVideoAssets } from "@/lib/db/schema";
+import { assets, projects, systemVideoAssets } from "@/lib/db/schema";
+import { listActiveBgm } from "@/lib/bgm/repository";
+import { isFixedOpeningScene } from "@/lib/opening/policy";
+import { videoConfig } from "@/lib/video/config";
+import { VideoSettingsForm } from "./video-settings-form";
 import { LANGUAGE_LABELS, STYLE_LABELS } from "@/lib/ui/presentation";
 import { StoryboardButton } from "./storyboard-button";
 import { ProjectStepper } from "./project-stepper";
@@ -44,12 +48,12 @@ export default async function ProjectDetail({
     .limit(1);
   if (!project) notFound();
   const images = await db.select().from(assets).where(eq(assets.projectId, project.id));
-  const [activeStoryboard, generations, renders, mediaAssets, selectedBgm] = await Promise.all([
+  const [activeStoryboard, generations, renders, mediaAssets, music] = await Promise.all([
     getActiveStoryboard(id),
     listSceneGenerations(id),
     listProjectRenders(id),
     db.select().from(systemVideoAssets),
-    db.select().from(bgmAssets).where(eq(bgmAssets.key, project.bgmKey)).limit(1),
+    listActiveBgm(),
   ]);
   const workflow = getProjectWorkflowStatus({
     hasStoryboard: Boolean(activeStoryboard),
@@ -152,7 +156,7 @@ export default async function ProjectDetail({
             </div>
             <div className="key-value">
               <span>BGM</span>
-              <span>{selectedBgm[0]?.name ?? project.bgmKey}</span>
+              <span>{music.find((item) => item.key === project.bgmKey)?.name ?? project.bgmKey}</span>
             </div>
             <div className="key-value">
               <span>ナレーション</span>
@@ -175,6 +179,14 @@ export default async function ProjectDetail({
             <p className="settings-regeneration-note">
               設定を変更すると、該当シーンまたは最終動画の作り直しが必要になる場合があります。
             </p>
+            <VideoSettingsForm
+              projectId={id}
+              initial={{ style: project.style, targetDuration: project.targetDuration === 90 ? 90 : 60, openingAssetId: project.openingAssetId, endingAssetId: project.endingAssetId, bgmKey: project.bgmKey, narrationSubtitlesEnabled: project.narrationSubtitlesEnabled }}
+              media={mediaAssets.filter((item) => item.active).map(({ id, type, displayName, durationMs, recommendedStartMs, recommendedEndMs, recommendedDurationMs }) => ({ id, type, displayName, durationMs, recommendedStartMs, recommendedEndMs, recommendedDurationMs }))}
+              music={music.map(({ key, name }) => ({ key, name }))}
+              scenes={(activeStoryboard?.scenes ?? []).filter((scene) => !isFixedOpeningScene(scene)).map(({ duration, watchReference, selectedGenerationId }) => ({ duration, watchReference, selectedGenerationId }))}
+              runway={{ models: { cinematic_real: videoConfig().cinematicModel, animation: videoConfig().animationModel }, creditCostUsd: videoConfig().creditCostUsd }}
+            />
           </section>
           <section className="panel" style={{ marginTop: 18 }}>
             <h2>時計画像</h2>

@@ -3082,3 +3082,22 @@ h3 {
 .storyboard-error span {
   color: var(--text-muted);
 }
+.generation-confirmation {
+  width: min(36rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  color: inherit;
+}
+
+.generation-confirmation::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+
+.generation-confirmation figure {
+  margin: 1rem 0;
+}
+
+.generation-confirmation dd {
+  margin: 0 0 0.75rem;
+  overflow-wrap: anywhere;
+}

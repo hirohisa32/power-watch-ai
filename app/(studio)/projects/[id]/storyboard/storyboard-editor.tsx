@@ -1,5 +1,7 @@
 "use client";
 
+import { GenerationConfirmation } from "./generation-confirmation";
+
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -164,6 +166,7 @@ export function StoryboardEditor({
   targetDuration,
   finalDuration,
   hasCompletedRender,
+  latestCompletedRenderAt,
   assetLabels,
   initialScenes,
   initialGenerations,
@@ -174,6 +177,7 @@ export function StoryboardEditor({
   targetDuration: number;
   finalDuration: number;
   hasCompletedRender: boolean;
+  latestCompletedRenderAt: number;
   assetLabels: string[];
   initialScenes: EditorScene[];
   initialGenerations: EditorGeneration[];
@@ -185,6 +189,8 @@ export function StoryboardEditor({
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState(blankScene());
   const [pending, setPending] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ scene?: EditorScene; instruction?: string } | null>(null);
+  const [submission, setSubmission] = useState<{ started: number; ids: string[] } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -207,13 +213,12 @@ export function StoryboardEditor({
       ? []
       : [index + 1];
   });
-  const hasActiveGeneration =
-    !hasCompletedRender &&
-    initialGenerations.some(
-      (generation) =>
-        bodySceneIds.has(generation.sceneId) &&
-        ["queued", "generating"].includes(generation.status),
-    );
+  const activeGenerations = initialGenerations.filter((generation) =>
+    bodySceneIds.has(generation.sceneId) &&
+    ["queued", "generating"].includes(generation.status) &&
+    Date.parse(generation.createdAt) > latestCompletedRenderAt,
+  );
+  const hasActiveGeneration = activeGenerations.length > 0;
   const completedGenerationIds = new Set(
     initialGenerations
       .filter((generation) => generation.status === "completed")
@@ -224,28 +229,17 @@ export function StoryboardEditor({
       bodySceneIds.has(scene.id) &&
       Boolean(scene.selectedGenerationId && completedGenerationIds.has(scene.selectedGenerationId)),
   ).length;
-  const activeSceneCount = hasCompletedRender
-    ? 0
-    : new Set(
-        initialGenerations
-          .filter(
-            (generation) =>
-              bodySceneIds.has(generation.sceneId) &&
-              ["queued", "generating"].includes(generation.status),
-          )
-          .map((generation) => generation.sceneId),
-      ).size;
-  const activeGeneration = hasCompletedRender
-    ? undefined
-    : initialGenerations.find(
-        (generation) =>
-          bodySceneIds.has(generation.sceneId) &&
-          ["queued", "generating"].includes(generation.status),
-      );
+  const needsNewScenes = (!hasCompletedRender && completedSceneCount < bodySceneIds.size) ||
+    bodyScenes.some((scene) => !scene.selectedGenerationId && Date.parse(scene.updatedAt) > latestCompletedRenderAt);
+  const activeSceneCount = new Set(activeGenerations.map((generation) => generation.sceneId)).size;
+  const activeGeneration = activeGenerations[0];
   const activeScene = activeGeneration
     ? initialScenes.find((scene) => scene.id === activeGeneration.sceneId)
     : null;
-  const progressStartedAt = activeGeneration ? Date.parse(activeGeneration.createdAt) : null;
+  const awaitingJob = Boolean(submission && (!submission.ids.length || submission.ids.some(
+    (id) => !initialGenerations.some((generation) => generation.id === id),
+  )));
+  const progressStartedAt = submission?.started ?? (activeGeneration ? Date.parse(activeGeneration.createdAt) : null);
   const completedDurations = initialGenerations
     .filter((generation) => generation.status === "completed" && generation.completedAt)
     .map(
@@ -282,7 +276,7 @@ export function StoryboardEditor({
         ? 1
         : 2
       : 3
-    : pending
+    : awaitingJob
       ? 1
       : 0;
   const selectedGenerationIds = new Set(
@@ -302,18 +296,26 @@ export function StoryboardEditor({
     ? selectedGenerationDurations.reduce((sum, seconds) => sum + seconds, 0)
     : null;
   useEffect(() => {
-    if (!hasActiveGeneration) return;
-    const timer = window.setTimeout(() => router.refresh(), 7_000);
-    return () => window.clearTimeout(timer);
-  }, [hasActiveGeneration, initialGenerations, router]);
+    if (!hasActiveGeneration && !awaitingJob) return;
+    const timer = window.setInterval(() => router.refresh(), 7_000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveGeneration, awaitingJob, router]);
   useEffect(() => {
-    if (!progressStartedAt || !hasActiveGeneration) return;
+    if (!progressStartedAt || (!hasActiveGeneration && !awaitingJob)) return;
     const timer = window.setInterval(
       () => setElapsedSeconds(Math.max(0, Math.floor((Date.now() - progressStartedAt) / 1_000))),
       1_000,
     );
     return () => window.clearInterval(timer);
-  }, [hasActiveGeneration, pending, progressStartedAt]);
+  }, [hasActiveGeneration, awaitingJob, progressStartedAt]);
+  useEffect(() => {
+    if (!submission?.ids.length || !awaitingJob) return;
+    const timeout = window.setTimeout(() => {
+      setSubmission(null);
+      setError("受付後の状態を確認できませんでした。画面を更新し、ジョブの状態を確認してください。");
+    }, 90_000);
+    return () => window.clearTimeout(timeout);
+  }, [submission, awaitingJob]);
   useEffect(() => {
     if (!editing && !adding) return;
     const previous = document.body.style.overflow;
@@ -333,10 +335,15 @@ export function StoryboardEditor({
   async function request(
     url: string,
     options: RequestInit,
-    feedback?: { started: string; completed?: (body: Record<string, unknown>) => string },
+    feedback?: { started: string; completed?: (body: Record<string, unknown>) => string; generation?: boolean },
   ) {
     setPending(true);
     setError("");
+    const started = Date.now();
+    if (feedback?.generation) {
+      setElapsedSeconds(0);
+      setSubmission({ started, ids: [] });
+    }
     if (feedback) {
       setNotice(feedback.started);
     }
@@ -344,11 +351,17 @@ export function StoryboardEditor({
       const response = await fetch(url, options);
       const body = await response.json();
       if (!response.ok) throw new Error(body.error);
+      if (feedback?.generation) {
+        const ids: string[] = body.generationIds ?? (body.generationId ? [body.generationId] : []);
+        setSubmission(ids.length ? { started, ids } : null);
+        if (!ids.length) throw new Error("新しく受け付けたシーンがありません。現在の処理状態を確認してください。");
+      }
       if (feedback?.completed) setNotice(feedback.completed(body));
       setEditing(null);
       setAdding(false);
       router.refresh();
     } catch (cause) {
+      if (feedback?.generation) setSubmission(null);
       setError(
         cause instanceof Error
           ? friendlyError(cause.message)
@@ -373,7 +386,7 @@ export function StoryboardEditor({
       },
     );
   }
-  async function generateScene(
+  function generateScene(
     scene: EditorScene,
     regenerateVideo = false,
     requestedInstruction?: string,
@@ -382,14 +395,30 @@ export function StoryboardEditor({
       ? requestedInstruction?.trim() ||
         "前回の構図を改善し、主題を安定させ、自然で控えめなカメラ移動にしてください"
       : undefined;
-    await request(
+    setConfirmation({ scene, instruction });
+  }
+
+  function startConfirmedGeneration(expectedStyle: "cinematic_real" | "animation") {
+    if (!confirmation) return;
+    const { scene, instruction } = confirmation;
+    setConfirmation(null);
+    if (!scene) {
+      void request(`/api/projects/${projectId}/generate-missing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedStyle }) }, {
+        generation: true,
+        started: "映像生成を開始しています。対象シーンを確認中です。",
+        completed: (body) => `映像生成を受け付けました。${Number(body.queued ?? 0)}シーンを処理します。`,
+      });
+      return;
+    }
+    void request(
       `/api/projects/${projectId}/scenes/${scene.id}/generate`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(instruction ? { instruction } : {}),
+        body: JSON.stringify({ instruction, expectedStyle }),
       },
       {
+        generation: true,
         started: `映像生成を開始しました。現在、シーン${scene.order}を生成しています。`,
         completed: () => `映像生成を受け付けました。シーン${scene.order}を生成しています。`,
       },
@@ -397,6 +426,8 @@ export function StoryboardEditor({
   }
   return (
     <>
+      {confirmation && <GenerationConfirmation projectId={projectId} sceneId={confirmation.scene?.id}
+        close={() => setConfirmation(null)} confirm={startConfirmedGeneration} />}
       <section className="storyboard-ready-summary" role="status">
         <div>
           <span>
@@ -450,22 +481,12 @@ export function StoryboardEditor({
           <button className="btn" disabled={pending} onClick={reconcileStoryBeats}>
             ナレーションと映像の一致を確認
           </button>
-          {!hasCompletedRender && completedSceneCount < bodySceneIds.size && (
+          {needsNewScenes && (
             <>
               <button
                 className="btn btn-primary"
-                disabled={pending || total !== targetDuration}
-                onClick={() =>
-                  request(
-                    `/api/projects/${projectId}/generate-missing`,
-                    { method: "POST" },
-                    {
-                      started: "映像生成を開始しています。対象シーンを確認中です。",
-                      completed: (body) =>
-                        `映像生成を開始しました。現在、${Number(body.queued ?? 0)}シーンを生成しています。`,
-                    },
-                  )
-                }
+                disabled={pending || awaitingJob || total !== targetDuration}
+                onClick={() => setConfirmation({})}
               >
                 {pending && <span className="button-spinner" aria-hidden="true" />}
                 {pending ? "生成を開始しています…" : "未生成シーンを作る"}
@@ -477,12 +498,12 @@ export function StoryboardEditor({
           )}
         </div>
       </div>
-      {total !== targetDuration && !hasCompletedRender && (
+      {total !== targetDuration && (
         <p className="duration-warning">
           シーンの合計時間が動画の長さと一致していません。各シーンの秒数を調整してください。
         </p>
       )}
-      {!hasCompletedRender && completedSceneCount < bodySceneIds.size && (
+      {needsNewScenes && (
         <div className={`scene-review-guidance ${reviewSceneNumbers.length ? "review" : ""}`}>
           <div>
             <strong>画像とシーンの組み合わせを確認してください</strong>
@@ -506,12 +527,12 @@ export function StoryboardEditor({
           <span>完成済みのシーンは保持されています。該当シーンだけ、もう一度お試しください。</span>
         </div>
       )}
-      {notice && !pending && !hasActiveGeneration && !error && (
+      {notice && !pending && !awaitingJob && !hasActiveGeneration && !error && (
         <p className="success-feedback" role="status">
           <Check size={14} /> {notice}
         </p>
       )}
-      {(pending || hasActiveGeneration) && (
+      {(awaitingJob || hasActiveGeneration) && (
         <section className="generation-progress" role="status" aria-live="polite">
           <div>
             <span className="generation-progress-pulse" aria-hidden="true" />
@@ -543,7 +564,7 @@ export function StoryboardEditor({
             </div>
             <div>
               <dt>完了見込み</dt>
-              <dd>{hasActiveGeneration ? etaRange : "計算中"}</dd>
+              <dd>{etaRange}</dd>
             </div>
           </dl>
           <div className="generation-progress-track" aria-label={`全体進捗 ${progressPercent}%`}>
@@ -614,11 +635,7 @@ export function StoryboardEditor({
           const generations = completedGeneration
             ? allGenerations.filter((generation) => generation.status !== "failed")
             : allGenerations;
-          const activeGeneration = hasCompletedRender
-            ? undefined
-            : generations.find((generation) =>
-                ["queued", "generating"].includes(generation.status),
-              );
+          const activeGeneration = activeGenerations.find((generation) => generation.sceneId === scene.id);
           return (
             <article className="scene-card" key={scene.id}>
               <div className="scene-number">

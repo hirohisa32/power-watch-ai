@@ -101,6 +101,8 @@ export default async function StoryboardPage({
         targetDuration={storyboardTargetDuration}
         finalDuration={project.targetDuration}
         hasCompletedRender={renders.some((render) => render.status === "completed")}
+        latestCompletedRenderAt={renders.filter((render) => render.status === "completed")
+          .reduce((latest, render) => Math.max(latest, (render.completedAt ?? render.createdAt).getTime()), 0)}
         assetLabels={watchAssets.map((asset) => asset.label)}
         initialScenes={active.scenes.map((scene) => ({
           ...scene,

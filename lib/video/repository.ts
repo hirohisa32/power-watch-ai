@@ -25,9 +25,11 @@ export async function createGenerationJob(input: {
   sceneId: string;
   userId: string;
   regenerationInstruction?: string;
+  expectedStyle?: "cinematic_real" | "animation";
 }) {
   const db = getDb();
   return db.transaction(async (transaction) => {
+    await transaction.execute(sql`select pg_advisory_xact_lock(hashtext(${input.projectId}))`);
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtext(${input.sceneId}))`);
     const [owned] = await transaction
       .select({ scene: scenes, project: projects })
@@ -44,6 +46,8 @@ export async function createGenerationJob(input: {
       )
       .limit(1);
     if (!owned) throw new GenerationRequestError("Sceneが見つかりません");
+    if (input.expectedStyle && owned.project.style !== input.expectedStyle)
+      throw new GenerationRequestError("画風が変更されました。画面を更新して生成条件を確認してください");
     if (isFixedOpeningScene(owned.scene))
       throw new GenerationRequestError("Openingは固定System Assetのため生成できません");
     if (

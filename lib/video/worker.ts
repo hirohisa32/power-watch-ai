@@ -2,7 +2,7 @@ import "server-only";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { and, count, desc, eq, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, like, ne, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import {
   apiUsage,
@@ -496,6 +496,9 @@ async function ensureAnimationKeyframe(
   const references: ImageReference[] = [];
   const referenceObjectKeys: string[] = [];
   if (characterKey) {
+    const characterPrompt = buildCharacterReferencePrompt(characterKey,
+      { title: context.project.title, script: context.project.script }, context.scene, context.project.style);
+    const stylePrefix = characterPrompt.split(". ")[0];
     let [character] = await db
       .select()
       .from(imageGenerationAudits)
@@ -504,6 +507,7 @@ async function ensureAnimationKeyframe(
           eq(imageGenerationAudits.projectId, row.job.projectId),
           eq(imageGenerationAudits.purpose, "character_reference"),
           eq(imageGenerationAudits.characterKey, characterKey),
+          like(imageGenerationAudits.prompt, `${stylePrefix}%`),
           eq(imageGenerationAudits.status, "completed"),
         ),
       )
@@ -514,12 +518,7 @@ async function ensureAnimationKeyframe(
         row,
         provider,
         purpose: "character_reference",
-        prompt: buildCharacterReferencePrompt(
-          characterKey,
-          { title: context.project.title, script: context.project.script },
-          context.scene,
-          context.project.style,
-        ),
+        prompt: characterPrompt,
         characterKey,
         references: [],
       });
