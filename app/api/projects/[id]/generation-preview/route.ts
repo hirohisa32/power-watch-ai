@@ -79,12 +79,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         .filter((scene) => !scene.watchReference)
         .map(characterKeyForScene).filter(Boolean),
     );
+    const illustrationReferencePreview = project.style === "animation"
+      ? illustrationStyleReferencePreview(targets)
+      : null;
     return NextResponse.json({
       ...estimate,
       balance,
       style: project.style,
-      illustrationReferencePreview: project.style === "animation" ? illustrationStyleReferencePreview() : null,
-      usesIllustrationReference: project.style === "animation" && estimate.storyCount > 0 && step !== "video",
+      illustrationReferencePreview,
+      usesIllustrationReference: Boolean(illustrationReferencePreview && step !== "video"),
       finalDuration: project.targetDuration,
       bodyCount: body.length,
       targetCount: targets.length,

@@ -4,7 +4,7 @@ import { imageGenerationConfig } from "../lib/image/config";
 import { estimateOpenAiImageCost } from "../lib/image/cost";
 import { OpenAIImageGenerationProvider } from "../lib/image/openai";
 import { buildAnimationKeyframePrompt } from "../lib/image/prompt";
-import { createIllustrationStyleReference } from "../lib/image/style-reference";
+import { createTechniqueStudyReference } from "../lib/image/style-reference";
 import { ImageGenerationProviderError } from "../lib/image/types";
 
 // Saved storyboard v1, scene 1. This experiment writes no production data.
@@ -33,7 +33,7 @@ async function main() {
   const out = path.join(root, execute ? "golden-ellipse-scene1-abc" : "golden-ellipse-scene1-abc-plan");
   const { model, quality, size } = imageGenerationConfig();
   if (!model.startsWith("gpt-image-")) throw new Error("GPT Imageの編集対応モデルを設定してください。");
-  const study = await createIllustrationStyleReference();
+  const study = await createTechniqueStudyReference();
   await mkdir(root, { recursive: true });
   // The charged experiment has one fixed directory. An interrupted run cannot
   // be repeated without deliberately resolving its existing attempt receipts.

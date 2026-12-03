@@ -118,7 +118,10 @@ export function buildAnimationKeyframePrompt(
   characterKey: CharacterKey | null,
   project: ProjectStoryContext = { title: "Gold Khanjar", script: "Oman Gold Khanjar" },
   style: "animation" | "cinematic_real" = "animation",
-  illustration: { styleReference?: boolean; explicitTechnique?: boolean; legacy?: boolean } = { styleReference: true },
+  illustration: { styleReference?: boolean; explicitTechnique?: boolean; legacy?: boolean } = {
+    styleReference: true,
+    explicitTechnique: true,
+  },
 ) {
   const useIllustration = style === "animation";
   const sceneDirection = (value: string) =>
@@ -154,5 +157,6 @@ export function matchesIllustrationKeyframePrompt(
   const matches = (prompt: string) =>
     savedPrompt === prompt || savedPrompt.startsWith(`${prompt}\nReview correction: `);
   return matches(buildAnimationKeyframePrompt(scene, character, project, "animation")) ||
+    matches(buildAnimationKeyframePrompt(scene, character, project, "animation", { styleReference: true })) ||
     matches(buildAnimationKeyframePrompt(scene, character, project, "animation", { legacy: true }));
 }

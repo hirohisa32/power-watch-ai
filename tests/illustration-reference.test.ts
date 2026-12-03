@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { OpenAIImageGenerationProvider } from "@/lib/image/openai";
 import { buildAnimationKeyframePrompt, ILLUSTRATION_TECHNIQUE, matchesIllustrationKeyframePrompt, STYLE_REFERENCE_DIRECTION } from "@/lib/image/prompt";
-import { createIllustrationStyleReference } from "@/lib/image/style-reference";
+import { createIllustrationStyleReference, createTechniqueStudyReference, illustrationStyleReferencePreview, selectIllustrationStylePanel } from "@/lib/image/style-reference";
 import { buildVideoPrompt } from "@/lib/video/prompt";
 
 vi.mock("server-only", () => ({}));
@@ -37,7 +37,7 @@ it("keeps the same scene and separates the three illustration prompts", () => {
 });
 
 it("sends the reference bytes as multipart and uses the generation endpoint for text only", async () => {
-  const study = await createIllustrationStyleReference();
+  const study = await createTechniqueStudyReference();
   vi.stubEnv("OPENAI_API_KEY", "test-only-key");
   vi.stubEnv("OPENAI_IMAGE_MODEL", "gpt-image-2.5-sunburst");
   const requestHandler = vi.fn<typeof fetch>(async (input, init) => {
@@ -71,3 +71,17 @@ it("sends the reference bytes as multipart and uses the generation endpoint for 
     vi.unstubAllEnvs();
   }
 }, 20_000);
+
+it("selects one story panel while keeping product evidence out of the image inputs", async () => {
+  const street = { title: "1968年の街並み", watchReference: false };
+  const workshop = { visualDescription: "職人が作業台へ向かう", watchReference: false };
+  const metals = { visualDescription: "真鍮の金属板に落ちる光", watchReference: false };
+  const archive = { title: "書簡を読む", watchReference: false };
+  expect([street, workshop, metals, archive].map(selectIllustrationStylePanel)).toEqual(
+    ["street", "workshop", "metals", "archive"],
+  );
+  expect(illustrationStyleReferencePreview([street, workshop])?.src).toMatch(/master\.png$/);
+  expect(illustrationStyleReferencePreview([street])?.src).toMatch(/street\.png$/);
+  expect((await createIllustrationStyleReference(metals))?.reference.name).toBe("metal-texture.png");
+  expect(await createIllustrationStyleReference({ ...street, watchReference: true })).toBeNull();
+});

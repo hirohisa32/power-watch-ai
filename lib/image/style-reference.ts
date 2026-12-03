@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import sharp from "sharp";
 
 // Original vector study authored for WATCH STORY STUDIO. No external artwork,
@@ -25,15 +27,70 @@ const techniqueStudy = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480
 <rect width="480" height="480" filter="url(#paper)" opacity=".12"/>
 </svg>`;
 
-export function illustrationStyleReferencePreview() {
-  return `data:image/svg+xml;base64,${Buffer.from(techniqueStudy).toString("base64")}`;
-}
-
-export async function createIllustrationStyleReference() {
+export async function createTechniqueStudyReference() {
   const bytes = await sharp(Buffer.from(techniqueStudy)).png().toBuffer();
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   return {
     id: `studio-style:ink-gouache-study-v1:sha256:${sha256}`,
     reference: { bytes, mimeType: "image/png", name: "studio-ink-gouache-study.png" },
+  };
+}
+
+const SOURCE = "classic-four-scenes-v1";
+const PANELS = {
+  archive: { image: "archive.png", input: "archive.png", label: "歴史・資料・書斎" },
+  street: { image: "street.png", input: "street.png", label: "街並み・人物・時代背景" },
+  workshop: { image: "workshop.png", input: "workshop.png", label: "職人・工房・技術" },
+  metals: { image: "metals.png", input: "metal-texture.png", label: "金属・素材の描画" },
+} as const;
+const PREVIEW_FILES = new Set<string>(["master.png", ...Object.values(PANELS).map((panel) => panel.input)]);
+
+type Scene = {
+  preset?: string;
+  title?: string;
+  visualDescription?: string;
+  visualPrompt?: string;
+  watchReference: boolean;
+};
+
+export function selectIllustrationStylePanel(scene: Scene): keyof typeof PANELS | null {
+  if (scene.watchReference) return null;
+  const content = [scene.title, scene.visualDescription, scene.visualPrompt].filter(Boolean).join(" ");
+  if (/工房|職人|作業台|技師|\bworkshop\b|\bworkbench\b|\bcrafts(?:man|people|person|men)\b|\bwatchmaker\b/iu.test(content))
+    return "workshop";
+  if (/街並|街路|歩行者|街角|街の|通り|市街|都市|\bstreetscape\b|\bstreet\b|\bpedestrians?\b|\burban\b/iu.test(content))
+    return "street";
+  if (/金属素材|地金|金属板|真鍮|研磨面|\bmetal(?:work|working| texture| swatch| material)\b|\bbrass\b/iu.test(content))
+    return "metals";
+  if (/書斎|資料|書簡|史料|書庫|古書|\barchive\b|\blibrary\b|\bmanuscript\b|\bstudy room\b/iu.test(content))
+    return "archive";
+  return scene.preset === "City" || scene.preset === "YearLocation" || scene.preset === "HistoricalCharacter"
+    ? "street"
+    : "archive";
+}
+
+export function illustrationStyleReferencePreview(scenes: Scene[]) {
+  const panels = new Set(scenes.map(selectIllustrationStylePanel).filter((panel) => panel !== null));
+  if (!panels.size) return null;
+  const [panel] = panels;
+  const previewPath = "/api/illustration-style/";
+  if (panels.size > 1) return { src: `${previewPath}master.png`, label: "画風見本一覧 · シーンごとに使用パネルを選択" };
+  return { src: `${previewPath}${PANELS[panel].input}`, label: PANELS[panel].label };
+}
+
+export function readIllustrationStylePreview(filename: string) {
+  if (!PREVIEW_FILES.has(filename)) return null;
+  return readFile(path.join(process.cwd(), "assets", "style-references", SOURCE, filename));
+}
+
+export async function createIllustrationStyleReference(scene: Scene) {
+  const panel = selectIllustrationStylePanel(scene);
+  if (!panel) return null;
+  const filename = PANELS[panel].input;
+  const bytes = await readIllustrationStylePreview(filename);
+  if (!bytes) throw new Error("Style reference is not registered");
+  return {
+    id: `studio-style:${SOURCE}:${panel}:sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+    reference: { bytes, mimeType: "image/png", name: filename },
   };
 }

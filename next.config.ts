@@ -4,7 +4,11 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   poweredByHeader: false,
   outputFileTracingIncludes: {
-    "/api/queues/video-generation": ["./.vercel-build-assets/ffmpeg"],
+    "/api/queues/video-generation": [
+      "./.vercel-build-assets/ffmpeg",
+      "./assets/style-references/classic-four-scenes-v1/*.png",
+    ],
+    "/api/illustration-style/[filename]": ["./assets/style-references/classic-four-scenes-v1/*.png"],
     "/api/admin/voice-preview": ["./.vercel-build-assets/**/*"],
     "/api/admin/demo/gold-khanjar/character-watch": ["./assets/gold-khanjar-preview/**/*"],
     "/api/admin/demo/gold-khanjar/shot-previews": ["./assets/gold-khanjar-preview/**/*"],

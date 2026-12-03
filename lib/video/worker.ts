@@ -538,7 +538,7 @@ async function ensureAnimationKeyframe(
   const references: ImageReference[] = [];
   const referenceObjectKeys: string[] = [];
   const styleReference = context.project.style === "animation"
-    ? await createIllustrationStyleReference()
+    ? await createIllustrationStyleReference(context.scene)
     : null;
   if (characterKey) {
     const characterPrompt = buildCharacterReferencePrompt(characterKey,
