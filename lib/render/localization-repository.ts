@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, max, sql } from "drizzle-orm";
+import { and, desc, eq, max, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { finalRenders, projects, renderJobs } from "@/lib/db/schema";
 import { buildLocalizationInput, canLocalize } from "./localization";
@@ -44,8 +44,8 @@ export async function createLocalizedRenderJob(input: {
     )
       throw new RenderRequestError("この完成版から指定の言語版を作成できません");
 
-    // Keep one attempt per approved source version, language and duration. An
-    // ambiguous provider failure is never a reason to send another paid request.
+    // Reopen only a development draft stopped by the original text validator.
+    // Queue retries, in-flight attempts and ambiguous provider failures are reused.
     const [existing] = await tx
       .select({ render: finalRenders, job: renderJobs })
       .from(finalRenders)
@@ -59,8 +59,14 @@ export async function createLocalizedRenderJob(input: {
           sql`coalesce(${finalRenders.renderInput}->'localization'->>'developmentValidation', 'false') = ${String(Boolean(input.developmentValidation))}`,
         ),
       )
+      .orderBy(desc(finalRenders.version))
       .limit(1);
-    if (existing) return existing;
+    const originalTextGateFailed = input.developmentValidation && existing?.render.status === "failed" &&
+      existing.job.status === "failed" &&
+      (existing.render.renderInput as FinalRenderInput | null)?.localization?.translationGateRevision == null &&
+      (existing.render.errorCode === "LOCALIZATION_OVERLAY_MISMATCH" ||
+        existing.render.errorCode === "LOCALIZATION_FACTS_CHANGED");
+    if (existing && !originalTextGateFailed) return existing;
 
     const [active] = await tx
       .select({ id: renderJobs.id })
@@ -82,6 +88,8 @@ export async function createLocalizedRenderJob(input: {
       targetSeconds,
       input.developmentValidation,
     );
+    if (input.developmentValidation && renderInput.localization)
+      renderInput.localization.translationGateRevision = 2;
     const [latest] = await tx
       .select({ version: max(finalRenders.version) })
       .from(finalRenders)

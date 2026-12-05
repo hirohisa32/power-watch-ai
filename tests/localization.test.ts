@@ -111,6 +111,33 @@ const drafts = {
 };
 
 describe("localized versions of an approved film", () => {
+  it("accepts a translated ordinal century without accepting a different century", () => {
+    expect(compareWatchFacts("16世紀末", "Late 16th century")).toBe("match");
+    expect(compareWatchFacts("16世紀末", "Late 17th century")).toBe("changed");
+    expect(compareWatchFacts("キャリバー16TH", "Calibre 16")).toBe("changed");
+  });
+
+  it("checks Jaeger material claims against the same scene's approved title card", () => {
+    const request = buildLocalizationInput(source, "jaeger-example", "zh", 73.012, true);
+    request.scenes[1] = {
+      ...request.scenes[1],
+      narration: "この一本は、18金のフレンチケースをまといます。",
+      subtitle: "18K PINK GOLD  /  FRENCH CASE",
+      location: "フランス",
+    };
+    const translated = {
+      ...drafts.zh[1],
+      narration: "这枚腕表配有18K玫瑰金法国表壳。",
+      subtitle: "18K玫瑰金｜法国表壳",
+      location: "法国",
+    };
+    expect(applyLocalizedScript(request, { scenes: [drafts.zh[0], translated] }).scenes[1].narration)
+      .toContain("18K玫瑰金");
+    expect(() => applyLocalizedScript(request, {
+      scenes: [drafts.zh[0], { ...translated, narration: translated.narration.replace("18K", "14K") }],
+    })).toThrow("LOCALIZATION_FACTS_CHANGED");
+  });
+
   it.each(["en", "zh"] as const)("preserves a legacy film's measured duration for %s QA", (language) => {
     const request = buildLocalizationInput(source, "legacy-v20", language, 73.012, true);
     const variant = applyLocalizedScript(request, { scenes: drafts[language] });

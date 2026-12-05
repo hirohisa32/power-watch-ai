@@ -75,6 +75,7 @@ export type FinalRenderInput = {
     sourceLanguage: "ja" | "en" | "zh";
     targetSeconds: number;
     developmentValidation?: true;
+    translationGateRevision?: number;
     translationUsd?: number | null;
     narrationUsd?: number;
     omittedDetails?: Array<{ sceneId: string; sourceExcerpt: string }>;

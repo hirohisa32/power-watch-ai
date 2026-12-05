@@ -28,9 +28,10 @@ export const WATCH_FACT_INSTRUCTION =
 const normalize = (value: string) => value.normalize("NFKC").replace(/[‐‑‒–]/gu, "-");
 
 function numberFacts(value: string) {
+  const normalized = normalize(value).replace(/\b(\d+)(?:st|nd|rd|th)(?=\s+centur(?:y|ies)\b)/giu, "$1");
   // Retain the identifier suffix, decimal part, and each joined identifier component.
   return new Set(
-    (normalize(value).match(/\d+(?:,\d{3}(?!\d))*(?:\.\d+)?[A-Za-z]*(?:[-/]\d+[A-Za-z]*)*/gu) ?? [])
+    (normalized.match(/\d+(?:,\d{3}(?!\d))*(?:\.\d+)?[A-Za-z]*(?:[-/]\d+[A-Za-z]*)*/gu) ?? [])
       .map((token) => token.replace(/(?<=\d),(?=\d{3}(?:\D|$))/gu, "").toLowerCase())
       .map((token) =>
         token.replace(/^(\d{4})s$/u, "$1").replace(/^(\d+(?:\.\d+)?)(?:mm|cm|k|ct)$/iu, "$1"),
@@ -52,7 +53,7 @@ function termFacts(value: string) {
 const units = [
   ["mm", "millimet(?:er|re)s?", "ミリ(?:メートル)?", "毫米"],
   ["cm", "centimet(?:er|re)s?", "センチ(?:メートル)?", "厘米"],
-  ["k", "kt", "karat", "carat", "金", "开金", "開金"],
+  ["k", "kt", "karats?", "carats?", "金", "开金", "開金"],
 ];
 
 function measuredFacts(value: string) {
@@ -61,7 +62,7 @@ function measuredFacts(value: string) {
     units.flatMap((aliases, index) =>
       Array.from(
         canonical.matchAll(
-          new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:${aliases.join("|")})(?![a-z0-9])`, "giu"),
+          new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:-\\s*)?(?:${aliases.join("|")})(?![a-z0-9])`, "giu"),
         ),
         ([, amount]) => `${amount}:${index}`,
       ),

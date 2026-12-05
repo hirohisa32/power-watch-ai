@@ -40,7 +40,7 @@ import { settleCompletedRender } from "@/lib/billing/service";
 import { accountForVoiceUsage } from "@/lib/billing/elevenlabs";
 import { HAYASHI_VOICE } from "@/lib/system-media/config";
 import { forceAlignNarration } from "@/lib/audio/forced-alignment";
-import { applyLocalizedScript } from "./localization";
+import { applyLocalizedScript, LocalizationTextError } from "./localization";
 import { reviewTranslation, translateRender } from "./localization-provider";
 import { estimateOpenAiCost } from "@/lib/storyboard/cost";
 
@@ -663,7 +663,9 @@ async function failFinalRender(
 ) {
   const db = getDb();
   const details = renderError(stage, error);
-  const technicalMessage = error instanceof Error ? error.message : String(error);
+  const technicalMessage = error instanceof LocalizationTextError
+    ? `${error.message} scene=${error.sceneId} field=${error.field}`
+    : error instanceof Error ? error.message : String(error);
   const now = new Date();
   await db.transaction(async (transaction) => {
     await transaction
