@@ -57,7 +57,7 @@ export function buildFfmpegArgs(
   const subtitle = `[base]subtitles=filename='${escapeFilterPath(files.subtitles)}':fontsdir='${escapeFilterPath(fontDirectory)}'[vout]`;
   const audioEnd = audioOffsetSeconds + bodyDuration;
   const audio = [
-    `[${narrationIndex}:a]atrim=start=${audioOffsetSeconds}:end=${audioEnd},asetpts=PTS-STARTPTS,apad=whole_dur=${bodyDuration},loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=fltp:sample_rates=32000:channel_layouts=stereo,asplit=2[narrmix][side]`,
+    `[${narrationIndex}:a]atrim=start=${audioOffsetSeconds}:end=${audioEnd},asetpts=PTS-STARTPTS,aresample=32000,apad=whole_len=${Math.ceil(bodyDuration * 32000)},loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=fltp:sample_rates=32000:channel_layouts=stereo,asplit=2[narrmix][side]`,
     `[${bgmIndex}:a]atrim=start=${audioOffsetSeconds}:end=${audioEnd},asetpts=PTS-STARTPTS,highpass=f=35,lowpass=f=12000,loudnorm=I=-23:TP=-2:LRA=11${fadeBgmAtBodyEnd ? `,afade=t=out:st=${Math.max(0, bodyDuration - 1.5).toFixed(3)}:d=1.5` : ""},aformat=sample_fmts=fltp:sample_rates=32000:channel_layouts=stereo[bgm]`,
     `[bgm][side]sidechaincompress=threshold=0.02:ratio=5:attack=35:release=650:makeup=1[ducked]`,
     `[${seIndex}:a]highpass=f=40,lowpass=f=7000,volume=0.11[se]`,
@@ -759,13 +759,16 @@ export async function concatSpeechAudio(files: string[], output: string, duratio
 export async function placeFilmSpeech(source: string, output: string, edits: FilmSpeechEdit[]) {
   if (!edits.length) throw new Error("AUDIO_SEGMENTS_REQUIRED");
   const filters = [];
+  const outputSeconds = Math.max(...edits.map(({ startMs, endMs, atMs }) => atMs + endMs - startMs)) / 1000;
   if (edits.length > 1)
     filters.push(`[0:a]asplit=${edits.length}${edits.map((_, i) => `[in${i}]`).join("")}`);
+  // Padding every delayed track to the same end keeps amix's division constant.
+  // Compensate for it without newer normalize/all options absent in the bundled binary.
   filters.push(...edits.map(({ startMs, endMs, atMs }, i) =>
-    `[${edits.length === 1 ? "0:a" : `in${i}`}]atrim=start=${startMs / 1000}:end=${endMs / 1000},asetpts=PTS-STARTPTS,adelay=${atMs}:all=1[out${i}]`));
+    `[${edits.length === 1 ? "0:a" : `in${i}`}]atrim=start=${startMs / 1000}:end=${endMs / 1000},asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=${atMs}|${atMs}${edits.length > 1 ? `,apad,atrim=end=${outputSeconds}` : ""}[out${i}]`));
   const label = edits.length === 1 ? "[out0]" : "[placed]";
   if (edits.length > 1)
-    filters.push(`${edits.map((_, i) => `[out${i}]`).join("")}amix=inputs=${edits.length}:normalize=0${label}`);
+    filters.push(`${edits.map((_, i) => `[out${i}]`).join("")}amix=inputs=${edits.length}:dropout_transition=0,volume=${edits.length}${label}`);
   await run(resolveFfmpegPath(), [
     "-y", "-hide_banner", "-loglevel", "warning", "-i", source, "-filter_complex", filters.join(";"),
     "-map", label, "-c:a", "pcm_s16le", output,
