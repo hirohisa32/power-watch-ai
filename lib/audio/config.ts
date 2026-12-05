@@ -1,9 +1,9 @@
 import { HAYASHI_VOICE } from "@/lib/system-media/config";
-import { elevenLabsContract, voiceCreditRate } from "@/lib/billing/elevenlabs";
+import { confirmedVoiceCreditRate, elevenLabsContract, voiceCreditRate } from "@/lib/billing/elevenlabs";
 
 export function narrationConfig() {
   const contract = elevenLabsContract();
-  const legacyRate = positiveNumber(process.env.ELEVENLABS_PRICE_PER_1K_CHARACTERS, 0.1);
+  const legacyRate = confirmedVoiceCreditRate();
   return {
     apiKey: process.env.ELEVENLABS_API_KEY,
     // Production narration is intentionally immutable. If this voice is unavailable,
@@ -12,14 +12,9 @@ export function narrationConfig() {
     model: HAYASHI_VOICE.model,
     contract,
     legacyRate,
-    pricePerThousandCharacters: voiceCreditRate(contract, legacyRate),
+    pricePerThousandCharacters: voiceCreditRate(contract, legacyRate ?? 0.1),
     timeoutMs: boundedInt(process.env.ELEVENLABS_TIMEOUT_MS, 90_000, 5_000, 180_000),
   };
-}
-
-function positiveNumber(raw: string | undefined, fallback: number) {
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 function boundedInt(raw: string | undefined, fallback: number, min: number, max: number) {

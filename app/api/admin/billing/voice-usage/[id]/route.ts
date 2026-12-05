@@ -2,8 +2,7 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
-import { reconcileVoiceUsage } from "@/lib/billing/elevenlabs";
-import { roundUsd } from "@/lib/billing/calculations";
+import { priceVoiceCredits, reconcileVoiceUsage } from "@/lib/billing/elevenlabs";
 import { settleCompletedRender } from "@/lib/billing/service";
 import { getDb } from "@/lib/db";
 import { apiUsage, finalRenders, projectCostSettlements } from "@/lib/db/schema";
@@ -71,7 +70,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
           units: input.credits,
           // The provider invoice can confirm cash after close; never reprice a posted charge.
           estimatedCost: canCorrectEstimate
-            ? roundUsd((input.credits * accounting.usdPer1000) / 1000)
+            ? priceVoiceCredits(input.credits, accounting)
             : voice.estimatedCost,
         })
         .where(eq(apiUsage.id, id));

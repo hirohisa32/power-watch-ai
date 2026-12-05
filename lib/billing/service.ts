@@ -18,6 +18,7 @@ import {
 import { EcbExchangeRateProvider, type ExchangeRateProvider } from "./exchange-rate";
 
 import { captureBillingLines } from "./breakdown";
+import { confirmedVoiceCreditRate, elevenLabsContract, pricePendingVoiceUsage } from "./elevenlabs";
 
 export async function settleCompletedRender(
   renderId: string,
@@ -49,6 +50,8 @@ export async function settleCompletedRender(
       .limit(1);
     const rows = await tx
       .select({
+        id: apiUsage.id,
+        units: apiUsage.units,
         renderId: apiUsage.renderId,
         language: apiUsage.language,
         provider: apiUsage.provider,
@@ -65,6 +68,15 @@ export async function settleCompletedRender(
           ne(apiUsage.operation, "video_generation_submit"),
         ),
       );
+    const voiceContract = elevenLabsContract();
+    const voiceRate = confirmedVoiceCreditRate();
+    for (const row of rows) {
+      if (row.estimatedCost != null || !row.voiceAccounting) continue;
+      const priced = pricePendingVoiceUsage(row.voiceAccounting, row.units, voiceContract, voiceRate);
+      if (!priced) continue;
+      await tx.update(apiUsage).set(priced).where(eq(apiUsage.id, row.id));
+      row.estimatedCost = priced.estimatedCost;
+    }
     if (
       rows.some(
         (row) =>

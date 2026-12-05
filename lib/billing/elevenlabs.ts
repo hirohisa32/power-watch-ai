@@ -7,10 +7,10 @@ export type VoiceContract = {
 };
 
 export type VoiceUsageAccounting = {
-  basis: "subscription" | "legacy";
+  basis: "subscription" | "legacy" | "pending";
   monthlyUsd?: number;
   monthlyCredits?: number;
-  usdPer1000: number;
+  usdPer1000: number | null;
   estimatedUnits?: number;
   funding: VoiceContract["funding"] | "unverified";
   creditSource: "provider" | "estimated" | "reconciled";
@@ -40,17 +40,28 @@ export function voiceCreditRate(contract: VoiceContract | null, legacyRate: numb
   return contract ? (contract.monthlyUsd / contract.monthlyCredits) * 1000 : legacyRate;
 }
 
+export function confirmedVoiceCreditRate(raw = process.env.ELEVENLABS_PRICE_PER_1K_CHARACTERS) {
+  const rate = Number(raw);
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+export function priceVoiceCredits(units: number | null, accounting: VoiceUsageAccounting) {
+  return units == null || accounting.usdPer1000 == null
+    ? null
+    : roundUsd((units * accounting.usdPer1000) / 1000);
+}
+
 export function accountForVoiceUsage(input: {
   providerUnits: number | null;
   estimatedUnits: number;
   contract: VoiceContract | null;
-  legacyRate: number;
+  legacyRate: number | null;
 }) {
   const { contract, providerUnits } = input;
-  const usdPer1000 = voiceCreditRate(contract, input.legacyRate);
+  const usdPer1000 = contract ? voiceCreditRate(contract, 0) : input.legacyRate;
   const units = providerUnits;
   const accounted: VoiceUsageAccounting = {
-    basis: contract ? "subscription" : "legacy",
+    basis: contract ? "subscription" : usdPer1000 == null ? "pending" : "legacy",
     monthlyUsd: contract?.monthlyUsd,
     monthlyCredits: contract?.monthlyCredits,
     funding: contract?.funding ?? "unverified",
@@ -62,8 +73,31 @@ export function accountForVoiceUsage(input: {
   };
   return {
     units,
-    estimatedCost: units == null ? null : roundUsd((units * usdPer1000) / 1000),
+    estimatedCost: priceVoiceCredits(units, accounted),
     voiceAccounting: accounted,
+  };
+}
+
+export function pricePendingVoiceUsage(
+  accounting: VoiceUsageAccounting,
+  units: number | null,
+  contract: VoiceContract | null,
+  legacyRate: number | null,
+) {
+  if (accounting.basis !== "pending" || units == null) return null;
+  const priced = accountForVoiceUsage({ providerUnits: units, estimatedUnits: units, contract, legacyRate });
+  if (priced.estimatedCost == null) return null;
+  return {
+    estimatedCost: priced.estimatedCost,
+    voiceAccounting: {
+      ...priced.voiceAccounting,
+      creditSource: accounting.creditSource,
+      ...(accounting.reconciliation ? {
+        reconciliation: accounting.reconciliation,
+        includedCredits: accounting.includedCredits,
+        extraCashUsd: accounting.extraCashUsd,
+      } : {}),
+    },
   };
 }
 

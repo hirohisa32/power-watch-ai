@@ -83,7 +83,11 @@ export default async function StoryboardPage({
     return [{
       id: render.id, status: render.status, language: renderInput.language, durationMs: render.durationMs,
       sourceVersion: renders.find((source) => source.id === renderInput.localization?.sourceRenderId)?.version,
-      errorMessage: render.errorMessage, ...renderInput.localization,
+      errorMessage: render.errorMessage,
+      sourceRenderId: renderInput.localization.sourceRenderId,
+      targetSeconds: renderInput.localization.targetSeconds,
+      translationUsd: renderInput.localization.translationUsd,
+      narrationUsd: renderInput.localization.narrationUsd,
     }];
   });
   const plannedBodyDuration = calculateStoryBodyDuration(

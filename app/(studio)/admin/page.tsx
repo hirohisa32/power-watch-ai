@@ -4,8 +4,6 @@ import { and, desc, eq, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm"
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { billingMonthRangeJst, jstBillingMonth, roundUsd } from "@/lib/billing/calculations";
-import { elevenLabsContract } from "@/lib/billing/elevenlabs";
-import { getElevenLabsBillingAccount } from "@/lib/billing/elevenlabs-account";
 import { getDb } from "@/lib/db";
 import {
   apiUsage,
@@ -64,7 +62,7 @@ export default async function AdminPage({
         lt(finalRenders.completedAt, range.endExclusive))).groupBy(renderLanguage);
   };
   const [
-    providerCosts, generations, jobs, [projectCount], costs, monthly, runwayAccount, voiceAccount,
+    providerCosts, generations, jobs, [projectCount], costs, monthly, runwayAccount,
     selectedCounts, currentCounts, [credits], voiceRows, [unpriced],
   ] = await Promise.all([
     db
@@ -102,21 +100,19 @@ export default async function AdminPage({
       .from(monthlyBillingSettlements)
       .orderBy(desc(monthlyBillingSettlements.billingMonth)),
     getRunwayAccountStatus().catch(() => null),
-    getElevenLabsBillingAccount(),
     countRenders(selectedMonth),
     selectedMonth === currentMonth ? Promise.resolve(null) : countRenders(currentMonth),
     db.select({
       knownUnits: sql<number>`coalesce(sum(${apiUsage.units}) filter (where ${apiUsage.voiceAccounting}->>'creditSource' <> 'estimated'), 0)::double precision`,
-      includedUnits: sql<number>`coalesce(sum((${apiUsage.voiceAccounting}->>'includedCredits')::numeric), 0)::double precision`,
-      knownExtraCashUsd: sql<number>`coalesce(sum((${apiUsage.voiceAccounting}->>'extraCashUsd')::numeric), 0)::double precision`,
-      unknownFunding: sql<number>`count(*) filter (where ${apiUsage.voiceAccounting}->>'extraCashUsd' is null)::integer`,
       unknownUnits: sql<number>`count(*) filter (where ${apiUsage.voiceAccounting}->>'creditSource' = 'estimated')::integer`,
       rows: sql<number>`count(*)::integer`,
     }).from(apiUsage).where(and(isNotNull(apiUsage.voiceAccounting), gte(apiUsage.createdAt, period.start),
       lt(apiUsage.createdAt, period.endExclusive))),
     db.select({ id: apiUsage.id, title: projects.title, language: apiUsage.language, units: apiUsage.units,
+      completedRenderId: finalRenders.id,
       requestId: apiUsage.requestId, accounting: apiUsage.voiceAccounting, usd: apiUsage.estimatedCost,
-    }).from(apiUsage).innerJoin(projects, eq(projects.id, apiUsage.projectId)).where(and(
+    }).from(apiUsage).innerJoin(projects, eq(projects.id, apiUsage.projectId))
+      .leftJoin(finalRenders, and(eq(finalRenders.id, apiUsage.renderId), eq(finalRenders.status, "completed"))).where(and(
       isNotNull(apiUsage.voiceAccounting),
       gte(apiUsage.createdAt, period.start), lt(apiUsage.createdAt, period.endExclusive),
     )).orderBy(sql`(${apiUsage.voiceAccounting}->>'extraCashUsd' is null) desc`, desc(apiUsage.createdAt)).limit(50),
@@ -162,6 +158,12 @@ export default async function AdminPage({
   const counts = { ja: 0, en: 0, zh: 0 };
   for (const row of selectedCounts) counts[row.language] = row.count;
   const lines = selectedCosts.flatMap((row) => row.breakdown ?? []);
+  const pendingVoiceRenders = new Map<string, string>();
+  for (const row of voiceRows) {
+    if (row.completedRenderId && row.usd == null && row.units != null)
+      pendingVoiceRenders.set(row.completedRenderId,
+        `${row.title} · ${row.language ? languageLabels[row.language] : "言語未記録"}`);
+  }
   const undistributedUsd = roundUsd(selectedCosts.filter((row) => !row.breakdown)
     .reduce((sum, row) => sum + row.incrementalCostUsd, 0));
   const [year, month] = currentMonth.split("-").map(Number);
@@ -201,8 +203,16 @@ export default async function AdminPage({
         </div>
       </section>
       <BillingOverview monthLabel={formatMonth(selectedMonth)} totalJpy={selectedTotal} closed={Boolean(selectedClosed)}
-        counts={counts} lines={lines} undistributedUsd={undistributedUsd} credits={credits} unpricedCount={unpriced.count}
-        contract={elevenLabsContract()} account={voiceAccount} />
+        counts={counts} lines={lines} undistributedUsd={undistributedUsd} credits={credits} unpricedCount={unpriced.count} />
+      {pendingVoiceRenders.size > 0 && <div className="panel admin-section">
+        <h2>音声費用の精算待ち</h2>
+        {[...pendingVoiceRenders].map(([renderId, title]) => (
+          <div className="billing-voice-row" key={renderId}>
+            <span>{title}</span>
+            <BillingActions renderId={renderId} />
+          </div>
+        ))}
+      </div>}
       {voiceRows.length > 0 && <details className="panel admin-section billing-disclosure">
         <summary>ElevenLabs利用記録と請求書の照合（最大50件）</summary>
         <p className="hint">該当リクエスト分だけを記録します。ワークスペース全体の支払額は転記しません。</p>

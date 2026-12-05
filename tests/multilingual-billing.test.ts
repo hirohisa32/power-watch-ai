@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   accountForVoiceUsage,
   elevenLabsContract,
+  pricePendingVoiceUsage,
   reconcileVoiceUsage,
   voiceCreditRate,
 } from "@/lib/billing/elevenlabs";
@@ -11,9 +12,6 @@ import {
   type BillableUsage,
 } from "@/lib/billing/breakdown";
 import { applyIncrementalCost } from "@/lib/billing/calculations";
-import { getElevenLabsBillingAccount } from "@/lib/billing/elevenlabs-account";
-
-vi.mock("server-only", () => ({}));
 
 const contract = { monthlyUsd: 99, monthlyCredits: 600_000, funding: "included_only" } as const;
 
@@ -103,8 +101,24 @@ describe("subscription allocation", () => {
       }).estimatedCost,
     ).toBe(0.04);
   });
-});
 
+  it("retains measured credits and prices them later without issuing a new generation", () => {
+    const recorded = accountForVoiceUsage({
+      contract: null, providerUnits: 500, estimatedUnits: 520, legacyRate: null,
+    });
+    expect(recorded).toMatchObject({
+      units: 500, estimatedCost: null,
+      voiceAccounting: { basis: "pending", creditSource: "provider", usdPer1000: null },
+    });
+    expect(pricePendingVoiceUsage(recorded.voiceAccounting, recorded.units, null, null)).toBeNull();
+    const priced = pricePendingVoiceUsage(recorded.voiceAccounting, recorded.units, contract, null);
+    expect(priced).toMatchObject({
+      estimatedCost: 0.0825,
+      voiceAccounting: { basis: "subscription", includedCredits: 500 },
+    });
+    expect(pricePendingVoiceUsage(priced!.voiceAccounting, recorded.units, null, 0.2)).toBeNull();
+  });
+});
 it("keeps original image/Runway charges once and separately records each localized operation", () => {
   const rows: BillableUsage[] = [
     {
@@ -185,30 +199,4 @@ it("keeps original image/Runway charges once and separately records each localiz
       usdJpyRate: 150,
     }),
   ).toMatchObject({ incrementalUsd: 0.141235, incrementalJpy: 21, totalJpy: 142 });
-});
-
-it("reads only the subscription endpoint and keeps workspace overage separate", async () => {
-  vi.stubEnv("ELEVENLABS_BILLING_READ_API_KEY", "fixture");
-  try {
-    const fetcher = vi.fn().mockResolvedValue(
-      Response.json({
-        tier: "pro",
-        character_count: 100_000,
-        character_limit: 600_000,
-        max_credit_limit_extension: 0,
-        current_overage: { amount: "12", currency: "usd" },
-      }),
-    );
-    await expect(getElevenLabsBillingAccount(fetcher)).resolves.toMatchObject({
-      tier: "pro",
-      remaining: 500_000,
-      extension: 0,
-      workspaceOverage: { amount: "12" },
-    });
-    expect(fetcher).toHaveBeenCalledOnce();
-    expect(fetcher.mock.calls[0][0]).toBe("https://api.elevenlabs.io/v1/user/subscription");
-    expect(fetcher.mock.calls[0][1]).not.toHaveProperty("method");
-  } finally {
-    vi.unstubAllEnvs();
-  }
 });

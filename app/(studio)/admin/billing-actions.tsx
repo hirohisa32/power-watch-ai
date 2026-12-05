@@ -3,7 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-export function BillingActions({ month, settlementId }: { month?: string; settlementId?: string }) {
+export function BillingActions({ month, settlementId, renderId }: {
+  month?: string;
+  settlementId?: string;
+  renderId?: string;
+}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -19,7 +23,9 @@ export function BillingActions({ month, settlementId }: { month?: string; settle
     try {
       const url = settlementId
         ? `/api/admin/billing/settlements/${settlementId}/retry`
-        : `/api/admin/billing/months/${month}/close`;
+        : renderId
+          ? `/api/admin/billing/settlements/${renderId}/retry?target=render`
+          : `/api/admin/billing/months/${month}/close`;
       const response = await fetch(url, { method: "POST" });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "処理に失敗しました");
@@ -38,7 +44,7 @@ export function BillingActions({ month, settlementId }: { month?: string; settle
         onClick={() => void run()}
         disabled={pending}
       >
-        {pending ? "処理中…" : settlementId ? "為替レートを再取得" : "この月を締める"}
+        {pending ? "処理中…" : settlementId ? "為替レートを再取得" : renderId ? "費用を再精算" : "この月を締める"}
       </button>
       {error && <small className="error">{error}</small>}
     </span>
