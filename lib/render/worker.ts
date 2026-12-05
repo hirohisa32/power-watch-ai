@@ -100,6 +100,8 @@ export async function processFinalRenderJob(
   if (!claimed) return;
 
   let renderInput = row.render.renderInput as FinalRenderInput;
+  const developmentValidation = renderInput.localization?.developmentValidation === true;
+  const operationPrefix = developmentValidation ? "development:" : "";
   let audioId: string | undefined;
   let stage:
     | "translation"
@@ -123,7 +125,7 @@ export async function processFinalRenderJob(
           ...usage, projectId: row.render.projectId, renderId: row.render.id,
           language: renderInput.language, provider: "openai",
           requestId: usage.requestId ?? `${jobId}:translation`,
-          operation: `localization_translation_${renderInput.language}`, estimatedCost: translationUsd,
+          operation: `${operationPrefix}localization_translation_${renderInput.language}`, estimatedCost: translationUsd,
         }).onConflictDoNothing();
         await tx.update(finalRenders).set({ renderInput, estimatedCost: translationUsd ?? 0 })
           .where(eq(finalRenders.id, row.render.id));
@@ -140,7 +142,7 @@ export async function processFinalRenderJob(
           ...reviewed.usage, projectId: row.render.projectId, renderId: row.render.id,
           language: renderInput.language, provider: "openai",
           requestId: reviewed.usage.requestId ?? `${jobId}:translation-review`,
-          operation: `localization_review_${renderInput.language}`, estimatedCost: reviewUsd,
+          operation: `${operationPrefix}localization_review_${renderInput.language}`, estimatedCost: reviewUsd,
         }).onConflictDoNothing();
         await tx.update(finalRenders).set({ renderInput: localized,
           estimatedCost: (translationUsd ?? 0) + (reviewUsd ?? 0) })
@@ -328,7 +330,7 @@ export async function processFinalRenderJob(
           ...charge,
           projectId: row.render.projectId, renderId: row.render.id, language: renderInput.language,
           provider: dependencies.narration.name, model: config.model,
-          operation: renderInput.localization ? `localization_narration_${renderInput.language}` : "narration_generation",
+          operation: renderInput.localization ? `${operationPrefix}localization_narration_${renderInput.language}` : "narration_generation",
           requestId: generated.requestId ?? `${jobId}:tts:${index}`,
           durationMs: Date.now() - segmentStarted,
         }).onConflictDoNothing().returning({ id: apiUsage.id });
@@ -530,7 +532,7 @@ export async function processFinalRenderJob(
         renderId: row.render.id,
         language: renderInput.language,
         provider: "internal",
-        operation: "final_render",
+        operation: `${operationPrefix}final_render`,
         model: "remotion-ffmpeg-h264-v1",
         units: Math.round(renderInput.totalDuration * renderInput.fps),
         durationMs: Date.now() - renderStarted,
@@ -538,7 +540,7 @@ export async function processFinalRenderJob(
       });
     });
     try {
-      await settleCompletedRender(row.render.id);
+      if (!developmentValidation) await settleCompletedRender(row.render.id);
     } catch (settlementError) {
       // Render completion must remain successful when the independent FX source is unavailable.
       // The pending settlement is exposed to admins and can be retried without changing video data.

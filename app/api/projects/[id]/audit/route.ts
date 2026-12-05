@@ -1,4 +1,4 @@
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, notLike } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -181,7 +181,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
           createdAt: apiUsage.createdAt,
         })
         .from(apiUsage)
-        .where(eq(apiUsage.projectId, id))
+        .where(and(eq(apiUsage.projectId, id), notLike(apiUsage.operation, "development:%")))
         .orderBy(desc(apiUsage.createdAt)),
     ]);
 

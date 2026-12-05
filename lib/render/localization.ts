@@ -75,27 +75,30 @@ export function buildLocalizationInput(
   source: FinalRenderInput,
   sourceRenderId: string,
   language: VideoLanguage,
-  targetSeconds: 60 | 90,
+  targetSeconds: number,
+  developmentValidation?: true,
 ): FinalRenderInput {
   if (!canLocalize(source) || source.language === language)
     throw new Error("LOCALIZATION_SOURCE_UNAVAILABLE");
   return {
     ...fitRenderToTarget(source, targetSeconds),
     language,
-    localization: { sourceRenderId, sourceLanguage: source.language, targetSeconds },
+    requestedDuration: targetSeconds === 60 || targetSeconds === 90 ? targetSeconds : undefined,
+    localization: { sourceRenderId, sourceLanguage: source.language, targetSeconds, developmentValidation },
   };
 }
 
 export function fitRenderToTarget(
   source: FinalRenderInput,
-  targetSeconds: 60 | 90,
+  targetSeconds: number,
 ): FinalRenderInput {
   const body = localizationBodySeconds(source, targetSeconds);
   const oldBody = source.scenes.reduce((sum, scene) => sum + scene.duration, 0);
-  if (body <= 0 || oldBody <= 0) throw new Error("LOCALIZATION_SOURCE_UNAVAILABLE");
+  if (!Number.isFinite(body) || body <= 0 || oldBody <= 0)
+    throw new Error("LOCALIZATION_SOURCE_UNAVAILABLE");
   return {
     ...source,
-    requestedDuration: targetSeconds,
+    requestedDuration: targetSeconds === 60 || targetSeconds === 90 ? targetSeconds : undefined,
     totalDuration: targetSeconds,
     alignment: null,
     filmNarrationTiming: undefined,

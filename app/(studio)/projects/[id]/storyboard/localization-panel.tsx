@@ -18,6 +18,7 @@ type Version = {
   sourceVersion?: number;
   language: VideoLanguage;
   targetSeconds: number;
+  developmentValidation?: true;
   status: "queued" | "rendering" | "completed" | "failed";
   durationMs: number | null;
   errorMessage: string | null;
@@ -46,6 +47,7 @@ export function LocalizationPanel({
   const quote = quotes.find((item) => item.language === language) ?? quotes[0];
   const selected = versions.find(
     (version) =>
+      !version.developmentValidation &&
       version.language === quote?.language &&
       version.sourceRenderId === sourceId &&
       version.targetSeconds === targetSeconds,
@@ -154,8 +156,9 @@ export function LocalizationPanel({
       {versions.map((version) => (
         <article key={version.id} className="localization-version">
           <h3>
-            {languageLabels[version.language]}版 · {version.targetSeconds}秒
+            {languageLabels[version.language]}版 · {Number(version.targetSeconds.toFixed(2))}秒
           </h3>
+          {version.developmentValidation && <p className="hint">開発検証版・請求対象外</p>}
           {version.sourceVersion != null && <p className="hint">元の完成版 · バージョン {version.sourceVersion}</p>}
           <p className="hint">
             {version.status === "completed"

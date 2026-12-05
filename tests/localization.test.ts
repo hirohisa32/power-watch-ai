@@ -111,6 +111,15 @@ const drafts = {
 };
 
 describe("localized versions of an approved film", () => {
+  it.each(["en", "zh"] as const)("preserves a legacy film's measured duration for %s QA", (language) => {
+    const request = buildLocalizationInput(source, "legacy-v20", language, 73.012, true);
+    const variant = applyLocalizedScript(request, { scenes: drafts[language] });
+    expect(variant.totalDuration).toBe(73.012);
+    expect(variant.requestedDuration).toBeUndefined();
+    expect(variant.localization).toMatchObject({ developmentValidation: true, sourceRenderId: "legacy-v20" });
+    expect(variant.scenes.map((scene) => scene.objectKey)).toEqual(source.scenes.map((scene) => scene.objectKey));
+    expect(variant.endingAsset?.storagePath).toBe(source.endingAsset?.storagePath);
+  });
   it.each([
     ["en", 60],
     ["en", 90],

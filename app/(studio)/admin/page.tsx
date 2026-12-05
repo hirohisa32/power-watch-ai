@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { and, desc, eq, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, like, lt, notLike, or, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { billingMonthRangeJst, jstBillingMonth, roundUsd } from "@/lib/billing/calculations";
@@ -59,15 +59,17 @@ export default async function AdminPage({
     return db.select({ language: renderLanguage, count: sql<number>`count(*)::integer` })
       .from(finalRenders).innerJoin(projects, eq(projects.id, finalRenders.projectId))
       .where(and(eq(finalRenders.status, "completed"), gte(finalRenders.completedAt, range.start),
+        sql`coalesce(${finalRenders.renderInput}->'localization'->>'developmentValidation', 'false') = 'false'`,
         lt(finalRenders.completedAt, range.endExclusive))).groupBy(renderLanguage);
   };
   const [
     providerCosts, generations, jobs, [projectCount], costs, monthly, runwayAccount,
-    selectedCounts, currentCounts, [credits], voiceRows, [unpriced],
+    selectedCounts, currentCounts, [credits], voiceRows, [unpriced], developmentUsage,
   ] = await Promise.all([
     db
       .select({ provider: apiUsage.provider, total: sql<number>`coalesce(sum(${apiUsage.estimatedCost}), 0)::double precision` })
       .from(apiUsage)
+      .where(notLike(apiUsage.operation, "development:%"))
       .groupBy(apiUsage.provider),
     db.select().from(videoGenerations).orderBy(desc(videoGenerations.createdAt)).limit(50),
     db.select().from(renderJobs).orderBy(desc(renderJobs.createdAt)).limit(50),
@@ -106,7 +108,7 @@ export default async function AdminPage({
       knownUnits: sql<number>`coalesce(sum(${apiUsage.units}) filter (where ${apiUsage.voiceAccounting}->>'creditSource' <> 'estimated'), 0)::double precision`,
       unknownUnits: sql<number>`count(*) filter (where ${apiUsage.voiceAccounting}->>'creditSource' = 'estimated')::integer`,
       rows: sql<number>`count(*)::integer`,
-    }).from(apiUsage).where(and(isNotNull(apiUsage.voiceAccounting), gte(apiUsage.createdAt, period.start),
+    }).from(apiUsage).where(and(isNotNull(apiUsage.voiceAccounting), notLike(apiUsage.operation, "development:%"), gte(apiUsage.createdAt, period.start),
       lt(apiUsage.createdAt, period.endExclusive))),
     db.select({ id: apiUsage.id, title: projects.title, language: apiUsage.language, units: apiUsage.units,
       completedRenderId: finalRenders.id,
@@ -114,12 +116,23 @@ export default async function AdminPage({
     }).from(apiUsage).innerJoin(projects, eq(projects.id, apiUsage.projectId))
       .leftJoin(finalRenders, and(eq(finalRenders.id, apiUsage.renderId), eq(finalRenders.status, "completed"))).where(and(
       isNotNull(apiUsage.voiceAccounting),
+      notLike(apiUsage.operation, "development:%"),
       gte(apiUsage.createdAt, period.start), lt(apiUsage.createdAt, period.endExclusive),
     )).orderBy(sql`(${apiUsage.voiceAccounting}->>'extraCashUsd' is null) desc`, desc(apiUsage.createdAt)).limit(50),
     db.select({ count: sql<number>`count(*)::integer` }).from(apiUsage).where(and(
       isNull(apiUsage.estimatedCost), gte(apiUsage.createdAt, period.start), lt(apiUsage.createdAt, period.endExclusive),
+      notLike(apiUsage.operation, "development:%"),
       or(isNotNull(apiUsage.voiceAccounting), sql`${apiUsage.operation} like 'localization_%'`),
     )),
+    db.select({
+      language: apiUsage.language, provider: apiUsage.provider, operation: apiUsage.operation,
+      count: sql<number>`count(*)::integer`,
+      inputTokens: sql<number>`coalesce(sum(${apiUsage.inputTokens}), 0)::integer`,
+      outputTokens: sql<number>`coalesce(sum(${apiUsage.outputTokens}), 0)::integer`,
+      units: sql<number | null>`sum(${apiUsage.units})::integer`,
+      cost: sql<number | null>`case when count(*) filter (where ${apiUsage.estimatedCost} is null) = 0 then sum(${apiUsage.estimatedCost})::double precision end`,
+    }).from(apiUsage).where(and(like(apiUsage.operation, "development:%"), gte(apiUsage.createdAt, period.start),
+      lt(apiUsage.createdAt, period.endExclusive))).groupBy(apiUsage.language, apiUsage.provider, apiUsage.operation),
   ]);
   const providerTotals = Object.fromEntries(providerCosts.map((row) => [row.provider, row.total]));
   const total = Object.values(providerTotals).reduce((sum, value) => sum + value, 0);
@@ -204,6 +217,21 @@ export default async function AdminPage({
       </section>
       <BillingOverview monthLabel={formatMonth(selectedMonth)} totalJpy={selectedTotal} closed={Boolean(selectedClosed)}
         counts={counts} lines={lines} undistributedUsd={undistributedUsd} credits={credits} unpricedCount={unpriced.count} />
+      {developmentUsage.length > 0 && <details className="panel admin-section billing-disclosure">
+        <summary>開発検証の利用実績（請求対象外）</summary>
+        <div className="admin-table">
+          {developmentUsage.map((row) => <div key={row.operation}>
+            <span>{row.language ? languageLabels[row.language] : "言語未記録"} · {
+              row.operation.includes("_sample_") ? "試聴音声" :
+                row.operation.includes("_translation_") ? "翻訳" :
+                  row.operation.includes("_review_") ? "翻訳レビュー" :
+                    row.provider === "elevenlabs" ? "ナレーション" : "動画出力"
+            }<small>{row.count}件 · {row.provider === "openai" ? `入力 ${row.inputTokens} / 出力 ${row.outputTokens} tokens`
+              : row.provider === "elevenlabs" ? `${row.units ?? "未照合"} credits` : "既存素材"}</small></span>
+            <span>{row.cost == null ? "原価未確定" : usd.format(row.cost)}</span>
+          </div>)}
+        </div>
+      </details>}
       {pendingVoiceRenders.size > 0 && <div className="panel admin-section">
         <h2>音声費用の精算待ち</h2>
         {[...pendingVoiceRenders].map(([renderId, title]) => (

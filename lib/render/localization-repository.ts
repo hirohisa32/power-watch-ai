@@ -12,6 +12,7 @@ export async function createLocalizedRenderJob(input: {
   userId: string;
   sourceRenderId: string;
   language: VideoLanguage;
+  developmentValidation?: true;
 }) {
   return getDb().transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${input.projectId}))`);
@@ -29,11 +30,17 @@ export async function createLocalizedRenderJob(input: {
       )
       .limit(1);
     const snapshot = source?.render.renderInput as FinalRenderInput | null;
+    const targetSeconds = input.developmentValidation
+      ? (source?.render.durationMs ?? 0) / 1000
+      : source?.targetSeconds;
     if (
       !source?.render.outputObjectKey ||
       !canLocalize(snapshot) ||
       snapshot?.language === input.language ||
-      (source.targetSeconds !== 60 && source.targetSeconds !== 90)
+      !targetSeconds ||
+      (input.developmentValidation
+        ? targetSeconds < 15 || targetSeconds > 120
+        : targetSeconds !== 60 && targetSeconds !== 90)
     )
       throw new RenderRequestError("この完成版から指定の言語版を作成できません");
 
@@ -48,7 +55,8 @@ export async function createLocalizedRenderJob(input: {
           eq(finalRenders.projectId, input.projectId),
           sql`${finalRenders.renderInput}->'localization'->>'sourceRenderId' = ${input.sourceRenderId}`,
           sql`${finalRenders.renderInput}->>'language' = ${input.language}`,
-          sql`${finalRenders.renderInput}->'localization'->>'targetSeconds' = ${String(source.targetSeconds)}`,
+          sql`${finalRenders.renderInput}->'localization'->>'targetSeconds' = ${String(targetSeconds)}`,
+          sql`coalesce(${finalRenders.renderInput}->'localization'->>'developmentValidation', 'false') = ${String(Boolean(input.developmentValidation))}`,
         ),
       )
       .limit(1);
@@ -71,7 +79,8 @@ export async function createLocalizedRenderJob(input: {
       snapshot!,
       source.render.id,
       input.language,
-      source.targetSeconds,
+      targetSeconds,
+      input.developmentValidation,
     );
     const [latest] = await tx
       .select({ version: max(finalRenders.version) })

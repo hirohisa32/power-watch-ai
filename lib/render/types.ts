@@ -73,7 +73,8 @@ export type FinalRenderInput = {
   localization?: {
     sourceRenderId: string;
     sourceLanguage: "ja" | "en" | "zh";
-    targetSeconds: 60 | 90;
+    targetSeconds: number;
+    developmentValidation?: true;
     translationUsd?: number | null;
     narrationUsd?: number;
     omittedDetails?: Array<{ sceneId: string; sourceExcerpt: string }>;

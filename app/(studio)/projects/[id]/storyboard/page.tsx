@@ -86,8 +86,9 @@ export default async function StoryboardPage({
       errorMessage: render.errorMessage,
       sourceRenderId: renderInput.localization.sourceRenderId,
       targetSeconds: renderInput.localization.targetSeconds,
-      translationUsd: renderInput.localization.translationUsd,
-      narrationUsd: renderInput.localization.narrationUsd,
+      developmentValidation: renderInput.localization.developmentValidation,
+      translationUsd: renderInput.localization.developmentValidation ? undefined : renderInput.localization.translationUsd,
+      narrationUsd: renderInput.localization.developmentValidation ? undefined : renderInput.localization.narrationUsd,
     }];
   });
   const plannedBodyDuration = calculateStoryBodyDuration(

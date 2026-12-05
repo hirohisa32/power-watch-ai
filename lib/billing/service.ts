@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, gt, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import {
   apiUsage,
@@ -31,6 +31,8 @@ export async function settleCompletedRender(
     .where(and(eq(finalRenders.id, renderId), eq(finalRenders.status, "completed")))
     .limit(1);
   if (!render?.completedAt) throw new Error("完成済みRenderが見つかりません");
+  if ((render.renderInput as import("@/lib/render/types").FinalRenderInput | null)?.localization?.developmentValidation)
+    throw new Error("開発検証版はクライアント請求の対象外です");
   const completedAt = render.completedAt;
   const pending = await db.transaction(async (tx) => {
     await tx.execute(
@@ -66,6 +68,7 @@ export async function settleCompletedRender(
           previous ? gt(apiUsage.createdAt, previous.costThrough) : undefined,
           lte(apiUsage.createdAt, completedAt),
           ne(apiUsage.operation, "video_generation_submit"),
+          notLike(apiUsage.operation, "development:%"),
         ),
       );
     const voiceContract = elevenLabsContract();
@@ -210,6 +213,7 @@ export async function closeBillingMonth(month: string, closedAt = new Date()) {
       .where(
         and(
           isNull(apiUsage.estimatedCost),
+          notLike(apiUsage.operation, "development:%"),
           lt(apiUsage.createdAt, endExclusive),
           or(
             sql`${apiUsage.voiceAccounting} is not null`,
