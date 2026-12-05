@@ -47,7 +47,8 @@ export function planFilmSpeech(
 
 export function planLocalizedSpeech(input: FinalRenderInput, alignment: NarrationAlignmentData, audioMs: number) {
   const v20Recovery = input.localization?.developmentValidation &&
-    input.localization.sourceRenderId === jaegerLanguageQa.sourceRenderId && input.localization.translationGateRevision === 4;
+    input.localization.sourceRenderId === jaegerLanguageQa.sourceRenderId &&
+    [4, 5].includes(input.localization.translationGateRevision ?? 0);
   const minimumGapMs = v20Recovery ? 40 : 100;
   // Provider alignment can round the last boundary slightly beyond the encoded
   // MP3. Keep the physical endpoint and cut all earlier segments within gaps.

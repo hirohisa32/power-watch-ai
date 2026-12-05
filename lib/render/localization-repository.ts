@@ -78,8 +78,13 @@ export async function createLocalizedRenderJob(input: {
       existing.render.errorCode === "LOCALIZATION_TRANSLATION_REVIEW" &&
       previousLocale?.translationIssues?.length === 1 &&
       previousLocale.translationIssues[0].sceneId === "6497347c-4ba3-41ec-8a6a-f347edab7085";
+    const fixChinesePrecision = input.developmentValidation && input.sourceRenderId === jaegerLanguageQa.sourceRenderId &&
+      input.language === "zh" && previousRevision === 4 && existing?.render.status === "failed" && existing.job.status === "failed" &&
+      existing.render.errorCode === "LOCALIZATION_TRANSLATION_REVIEW" && previousLocale?.translationIssues?.length === 1 &&
+      previousLocale.translationIssues[0].kind === "changed_fact" &&
+      previousLocale.translationIssues[0].sceneId === "791797ce-edb9-408c-9326-f2e8fd16f01d";
     if (existing && !(textGateFailed && previousRevision == null) && !usePreparedDraft &&
-      !reuseApprovedEnglish && !fixChineseHallmark) return existing;
+      !reuseApprovedEnglish && !fixChineseHallmark && !fixChinesePrecision) return existing;
 
     const [active] = await tx
       .select({ id: renderJobs.id })
@@ -102,7 +107,8 @@ export async function createLocalizedRenderJob(input: {
       input.developmentValidation,
     );
     if (input.developmentValidation && renderInput.localization) {
-      renderInput.localization.translationGateRevision = reuseApprovedEnglish || fixChineseHallmark ? 4 : usePreparedDraft ? 3 : 2;
+      renderInput.localization.translationGateRevision = fixChinesePrecision ? 5 :
+        reuseApprovedEnglish || fixChineseHallmark ? 4 : usePreparedDraft ? 3 : 2;
       if (reuseApprovedEnglish && existing) {
         renderInput.localization.reviewedTextFromRenderId = existing.render.id;
         renderInput.localization.translationUsd = 0;

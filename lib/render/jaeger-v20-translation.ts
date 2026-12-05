@@ -14,7 +14,7 @@ const scenes = [
   ["791797ce-edb9-408c-9326-f2e8fd16f01d",
     "Its roots lie in the precision of the 450. The beauty of its mechanics carried into the later calibre.",
     "CALIBRE 450 → 478", null, null,
-    "它的源头，是追求精准的450机芯。机械之美延续到了后来的名作。",
+    "它源自将精度做到极致的450机芯。机械之美延续到了后来的名作。",
     "450机芯 → 478机芯", null, null],
   ["774a8a35-2039-4ba9-8dc9-a8458bbab98e",
     "A swan-neck regulator. A gold chaton.", "SWAN-NECK / GOLD CHATON", null, null,
@@ -51,7 +51,7 @@ const scenes = [
 
 export function jaegerV20ReviewDraft(input: FinalRenderInput): LocalizedScript | undefined {
   if (input.localization?.developmentValidation !== true ||
-    (input.localization.translationGateRevision !== 3 && input.localization.translationGateRevision !== 4) ||
+    ![3, 4, 5].includes(input.localization.translationGateRevision ?? 0) ||
     input.localization.sourceRenderId !== jaegerLanguageQa.sourceRenderId ||
     input.language === "ja") return;
   if (input.scenes.length !== scenes.length ||

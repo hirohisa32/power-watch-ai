@@ -60,6 +60,15 @@ describe("Jaeger V20 prepared development translation", () => {
     expect(jaegerV20ReviewDraft(request)).toBeUndefined();
   });
 
+  it("keeps the Chinese review corrections for the hallmark and the achieved precision of Calibre 450", () => {
+    const request = buildLocalizationInput(source, jaegerLanguageQa.sourceRenderId, "zh", 73.012, true);
+    request.localization!.translationGateRevision = 5;
+    const prepared = jaegerV20ReviewDraft(request)!;
+    expect(prepared.scenes[2].narration).toContain("将精度做到极致的450机芯");
+    expect(prepared.scenes[6].subtitle).toBe("法国鉴定印记");
+    expect(applyLocalizedScript(request, prepared).totalDuration).toBe(73.012);
+  });
+
   it("fits the measured V20 English speech boundaries without altering the total or clipping the file", () => {
     const request = buildLocalizationInput(source, jaegerLanguageQa.sourceRenderId, "en", 73.012, true);
     request.localization!.translationGateRevision = 4;
