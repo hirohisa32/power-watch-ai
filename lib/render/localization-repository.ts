@@ -6,6 +6,7 @@ import { buildLocalizationInput, canLocalize } from "./localization";
 import type { VideoLanguage } from "@/lib/video/languages";
 import { RenderRequestError } from "./repository";
 import type { FinalRenderInput } from "./types";
+import { jaegerLanguageQa } from "@/lib/audio/jaeger-language-qa";
 
 export async function createLocalizedRenderJob(input: {
   projectId: string;
@@ -61,12 +62,14 @@ export async function createLocalizedRenderJob(input: {
       )
       .orderBy(desc(finalRenders.version))
       .limit(1);
-    const originalTextGateFailed = input.developmentValidation && existing?.render.status === "failed" &&
-      existing.job.status === "failed" &&
-      (existing.render.renderInput as FinalRenderInput | null)?.localization?.translationGateRevision == null &&
-      (existing.render.errorCode === "LOCALIZATION_OVERLAY_MISMATCH" ||
+    const previousRevision =
+      (existing?.render.renderInput as FinalRenderInput | null)?.localization?.translationGateRevision;
+    const textGateFailed = input.developmentValidation && existing?.render.status === "failed" &&
+      existing.job.status === "failed" && (existing.render.errorCode === "LOCALIZATION_OVERLAY_MISMATCH" ||
         existing.render.errorCode === "LOCALIZATION_FACTS_CHANGED");
-    if (existing && !originalTextGateFailed) return existing;
+    const usePreparedDraft = textGateFailed && previousRevision === 2 &&
+      input.sourceRenderId === jaegerLanguageQa.sourceRenderId && input.language !== "ja";
+    if (existing && !(textGateFailed && previousRevision == null) && !usePreparedDraft) return existing;
 
     const [active] = await tx
       .select({ id: renderJobs.id })
@@ -89,7 +92,7 @@ export async function createLocalizedRenderJob(input: {
       input.developmentValidation,
     );
     if (input.developmentValidation && renderInput.localization)
-      renderInput.localization.translationGateRevision = 2;
+      renderInput.localization.translationGateRevision = usePreparedDraft ? 3 : 2;
     const [latest] = await tx
       .select({ version: max(finalRenders.version) })
       .from(finalRenders)

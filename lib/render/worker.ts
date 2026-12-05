@@ -41,6 +41,7 @@ import { accountForVoiceUsage } from "@/lib/billing/elevenlabs";
 import { HAYASHI_VOICE } from "@/lib/system-media/config";
 import { forceAlignNarration } from "@/lib/audio/forced-alignment";
 import { applyLocalizedScript, LocalizationTextError } from "./localization";
+import { jaegerV20ReviewDraft } from "./jaeger-v20-translation";
 import { reviewTranslation, translateRender } from "./localization-provider";
 import { estimateOpenAiCost } from "@/lib/storyboard/cost";
 
@@ -117,11 +118,14 @@ export async function processFinalRenderJob(
     workDir = await mkdtemp(path.join(tmpdir(), "power-watch-render-"));
     if (renderInput.localization) {
       stage = "translation";
-      const { output, usage } = await (dependencies.translate ?? translateRender)(renderInput);
-      const translationUsd = estimateOpenAiCost(usage);
+      const prepared = jaegerV20ReviewDraft(renderInput);
+      const drafted = prepared ? null : await (dependencies.translate ?? translateRender)(renderInput);
+      const output = prepared ?? drafted?.output;
+      const usage = drafted?.usage;
+      const translationUsd = usage ? estimateOpenAiCost(usage) : 0;
       renderInput.localization.translationUsd = translationUsd;
       await db.transaction(async (tx) => {
-        await tx.insert(apiUsage).values({
+        if (usage) await tx.insert(apiUsage).values({
           ...usage, projectId: row.render.projectId, renderId: row.render.id,
           language: renderInput.language, provider: "openai",
           requestId: usage.requestId ?? `${jobId}:translation`,
