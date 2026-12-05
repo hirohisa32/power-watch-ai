@@ -3131,3 +3131,53 @@ h3 {
 .localization-controls label { display: grid; gap: .35rem; max-width: 100%; }
 .localization-controls select { min-height: 44px; max-width: 100%; }
 .localization-version { min-width: 0; border-top: 1px solid var(--line); padding-block-start: .8rem; }
+
+.billing-disclosure > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.billing-language-counts {
+  margin-block: 1rem .55rem;
+}
+
+.billing-version-lines {
+  margin: .55rem 0 0;
+  min-width: 0;
+}
+
+.billing-version-lines > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem .75rem;
+}
+
+.billing-version-lines dd {
+  margin: 0;
+}
+
+.billing-voice-row {
+  display: grid;
+  gap: .3rem;
+  padding: .75rem 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.voice-reconciliation {
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  margin-top: .6rem;
+}
+
+.voice-reconciliation label {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.voice-reconciliation input {
+  width: 100%;
+}

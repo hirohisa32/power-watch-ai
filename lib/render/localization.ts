@@ -229,6 +229,9 @@ export function estimateLocalization(input: FinalRenderInput, model: string, usd
   const narrationUsd = (characters / 1000) * usdPer1000;
   return {
     translationUsd,
+    draftUsd,
+    reviewUsd,
+    estimatedCredits: characters,
     narrationUsd,
     totalUsd: translationUsd == null ? null : translationUsd + narrationUsd,
   };

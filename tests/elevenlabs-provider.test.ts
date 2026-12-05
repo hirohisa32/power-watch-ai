@@ -93,6 +93,7 @@ describe("ElevenLabs narration adapter", () => {
     expect(result.alignment?.characters.join("")).toBe("時間");
     expect(result.characterCost).toBe(2);
     expect(result.requestId).toBe("timestamp-1");
+    expect(result.billedCredits).toBe(2);
   });
 
   it("maps Voice Library results without generating audio", async () => {

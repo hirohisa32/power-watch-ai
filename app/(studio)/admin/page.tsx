@@ -1,12 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { jstBillingMonth } from "@/lib/billing/calculations";
+import { billingMonthRangeJst, jstBillingMonth, roundUsd } from "@/lib/billing/calculations";
+import { elevenLabsContract } from "@/lib/billing/elevenlabs";
+import { getElevenLabsBillingAccount } from "@/lib/billing/elevenlabs-account";
 import { getDb } from "@/lib/db";
 import {
   apiUsage,
+  finalRenders,
   monthlyBillingSettlements,
   projectCostSettlements,
   projects,
@@ -17,6 +20,9 @@ import { isAdminEmail } from "@/lib/ui/presentation";
 import { BillingActions } from "./billing-actions";
 import { runwayBalanceWarning } from "@/lib/video/balance";
 import { getRunwayAccountStatus } from "@/lib/video/runway";
+import { languageLabels, type VideoLanguage } from "@/lib/video/languages";
+import { BillingLineDetails, BillingOverview } from "./billing-overview";
+import { VoiceReconciliation } from "./voice-reconciliation";
 
 export const metadata: Metadata = { title: "管理" };
 export const dynamic = "force-dynamic";
@@ -43,7 +49,24 @@ export default async function AdminPage({
   const user = await requireUser();
   if (!isAdminEmail(user.email)) notFound();
   const db = getDb();
-  const [providerCosts, generations, jobs, [projectCount], costs, monthly, runwayAccount] = await Promise.all([
+  const currentMonth = jstBillingMonth(new Date());
+  const requested = (await searchParams).month;
+  const selectedMonth =
+    requested && /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : currentMonth;
+  const period = billingMonthRangeJst(selectedMonth);
+  const renderLanguage = sql<VideoLanguage>`case when ${finalRenders.renderInput}->>'language' in ('ja','en','zh')
+    then ${finalRenders.renderInput}->>'language' else ${projects.language}::text end`;
+  const countRenders = (key: string) => {
+    const range = billingMonthRangeJst(key);
+    return db.select({ language: renderLanguage, count: sql<number>`count(*)::integer` })
+      .from(finalRenders).innerJoin(projects, eq(projects.id, finalRenders.projectId))
+      .where(and(eq(finalRenders.status, "completed"), gte(finalRenders.completedAt, range.start),
+        lt(finalRenders.completedAt, range.endExclusive))).groupBy(renderLanguage);
+  };
+  const [
+    providerCosts, generations, jobs, [projectCount], costs, monthly, runwayAccount, voiceAccount,
+    selectedCounts, currentCounts, [credits], voiceRows, [unpriced],
+  ] = await Promise.all([
     db
       .select({ provider: apiUsage.provider, total: sql<number>`coalesce(sum(${apiUsage.estimatedCost}), 0)::double precision` })
       .from(apiUsage)
@@ -56,6 +79,10 @@ export default async function AdminPage({
         id: projectCostSettlements.id,
         projectId: projectCostSettlements.projectId,
         title: projects.title,
+        renderId: finalRenders.id,
+        version: finalRenders.version,
+        language: renderLanguage,
+        breakdown: projectCostSettlements.breakdown,
         totalCostUsd: projectCostSettlements.totalCostUsd,
         incrementalCostUsd: projectCostSettlements.incrementalCostUsd,
         exchangeRateUsdJpy: projectCostSettlements.exchangeRateUsdJpy,
@@ -68,21 +95,39 @@ export default async function AdminPage({
       })
       .from(projectCostSettlements)
       .innerJoin(projects, eq(projects.id, projectCostSettlements.projectId))
-      .orderBy(desc(projectCostSettlements.createdAt))
-      .limit(500),
+      .innerJoin(finalRenders, eq(finalRenders.id, projectCostSettlements.renderId))
+      .orderBy(desc(projectCostSettlements.createdAt)),
     db
       .select()
       .from(monthlyBillingSettlements)
       .orderBy(desc(monthlyBillingSettlements.billingMonth)),
     getRunwayAccountStatus().catch(() => null),
+    getElevenLabsBillingAccount(),
+    countRenders(selectedMonth),
+    selectedMonth === currentMonth ? Promise.resolve(null) : countRenders(currentMonth),
+    db.select({
+      knownUnits: sql<number>`coalesce(sum(${apiUsage.units}) filter (where ${apiUsage.voiceAccounting}->>'creditSource' <> 'estimated'), 0)::double precision`,
+      includedUnits: sql<number>`coalesce(sum((${apiUsage.voiceAccounting}->>'includedCredits')::numeric), 0)::double precision`,
+      knownExtraCashUsd: sql<number>`coalesce(sum((${apiUsage.voiceAccounting}->>'extraCashUsd')::numeric), 0)::double precision`,
+      unknownFunding: sql<number>`count(*) filter (where ${apiUsage.voiceAccounting}->>'extraCashUsd' is null)::integer`,
+      unknownUnits: sql<number>`count(*) filter (where ${apiUsage.voiceAccounting}->>'creditSource' = 'estimated')::integer`,
+      rows: sql<number>`count(*)::integer`,
+    }).from(apiUsage).where(and(isNotNull(apiUsage.voiceAccounting), gte(apiUsage.createdAt, period.start),
+      lt(apiUsage.createdAt, period.endExclusive))),
+    db.select({ id: apiUsage.id, title: projects.title, language: apiUsage.language, units: apiUsage.units,
+      requestId: apiUsage.requestId, accounting: apiUsage.voiceAccounting, usd: apiUsage.estimatedCost,
+    }).from(apiUsage).innerJoin(projects, eq(projects.id, apiUsage.projectId)).where(and(
+      isNotNull(apiUsage.voiceAccounting),
+      gte(apiUsage.createdAt, period.start), lt(apiUsage.createdAt, period.endExclusive),
+    )).orderBy(sql`(${apiUsage.voiceAccounting}->>'extraCashUsd' is null) desc`, desc(apiUsage.createdAt)).limit(50),
+    db.select({ count: sql<number>`count(*)::integer` }).from(apiUsage).where(and(
+      isNull(apiUsage.estimatedCost), gte(apiUsage.createdAt, period.start), lt(apiUsage.createdAt, period.endExclusive),
+      or(isNotNull(apiUsage.voiceAccounting), sql`${apiUsage.operation} like 'localization_%'`),
+    )),
   ]);
   const providerTotals = Object.fromEntries(providerCosts.map((row) => [row.provider, row.total]));
   const total = Object.values(providerTotals).reduce((sum, value) => sum + value, 0);
   const runwayStatus = runwayAccount ? runwayBalanceWarning(runwayAccount.creditBalance) : null;
-  const currentMonth = jstBillingMonth(new Date());
-  const requested = (await searchParams).month;
-  const selectedMonth =
-    requested && /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : currentMonth;
   const monthKeys = Array.from(
     new Set([
       currentMonth,
@@ -113,8 +158,12 @@ export default async function AdminPage({
   const currentTotal =
     currentClosed?.totalJpy ??
     currentCosts.reduce((sum, row) => sum + (row.incrementalCostJpy ?? 0), 0);
-  const currentProjects =
-    currentClosed?.projectCount ?? new Set(currentCosts.map((row) => row.projectId)).size;
+  const currentVideos = (currentCounts ?? selectedCounts).reduce((sum, row) => sum + row.count, 0);
+  const counts = { ja: 0, en: 0, zh: 0 };
+  for (const row of selectedCounts) counts[row.language] = row.count;
+  const lines = selectedCosts.flatMap((row) => row.breakdown ?? []);
+  const undistributedUsd = roundUsd(selectedCosts.filter((row) => !row.breakdown)
+    .reduce((sum, row) => sum + row.incrementalCostUsd, 0));
   const [year, month] = currentMonth.split("-").map(Number);
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
 
@@ -138,12 +187,12 @@ export default async function AdminPage({
         </div>
         <div>
           <span>今月の完成動画</span>
-          <strong>{currentProjects}本</strong>
+          <strong>{currentVideos}本</strong>
         </div>
         <div>
           <span>1本あたり平均</span>
           <strong>
-            {yen.format(currentProjects ? Math.round(currentTotal / currentProjects) : 0)}
+            {yen.format(currentVideos ? Math.round(currentTotal / currentVideos) : 0)}
           </strong>
         </div>
         <div>
@@ -151,6 +200,21 @@ export default async function AdminPage({
           <strong className="billing-status">{currentClosed ? "締め済み" : "未締め"}</strong>
         </div>
       </section>
+      <BillingOverview monthLabel={formatMonth(selectedMonth)} totalJpy={selectedTotal} closed={Boolean(selectedClosed)}
+        counts={counts} lines={lines} undistributedUsd={undistributedUsd} credits={credits} unpricedCount={unpriced.count}
+        contract={elevenLabsContract()} account={voiceAccount} />
+      {voiceRows.length > 0 && <details className="panel admin-section billing-disclosure">
+        <summary>ElevenLabs利用記録と請求書の照合（最大50件）</summary>
+        <p className="hint">該当リクエスト分だけを記録します。ワークスペース全体の支払額は転記しません。</p>
+        {voiceRows.map((item) => <div className="billing-voice-row" key={item.id}>
+          <strong>{item.title} · {item.language ? languageLabels[item.language] : "言語未記録"}</strong>
+          <small>{item.requestId} · {item.usd == null ? "請求額の確定待ち" : usd.format(item.usd)}</small>
+          <small>使用量 {item.units ?? "未照合"} · 契約内 {item.accounting?.includedCredits ?? "未確認"}
+            {" · "}追加支払 {item.accounting?.extraCashUsd == null ? "未確認" : usd.format(item.accounting.extraCashUsd)}</small>
+          {item.accounting?.extraCashUsd == null && <VoiceReconciliation
+            id={item.id} units={item.accounting?.creditSource === "estimated" ? null : item.units} />}
+        </div>)}
+      </details>}
       {runwayAccount && (
         <section className={`panel admin-section ${runwayStatus?.low ? "warning-panel" : ""}`}>
           <h2>Runway残高</h2>
@@ -206,7 +270,7 @@ export default async function AdminPage({
               >
                 <strong>{formatMonth(key)}</strong>
                 <span>
-                  {yen.format(amount)} · {count}本 · {closed ? "締め済み" : "未締め"}
+                  {yen.format(amount)} · {count}案件 · {closed ? "締め済み" : "未締め"}
                 </span>
               </Link>
             );
@@ -215,7 +279,7 @@ export default async function AdminPage({
         <div className="billing-selected-summary">
           <strong>{formatMonth(selectedMonth)}</strong>
           <span>
-            {yen.format(selectedTotal)} · {selectedProjects}本
+            {yen.format(selectedTotal)} · {selectedProjects}案件
           </span>
         </div>
         <div className="billing-table" role="table" aria-label="動画別請求内訳">
@@ -231,6 +295,8 @@ export default async function AdminPage({
             <div key={item.id} role="row">
               <span>
                 <strong>{item.title}</strong>
+                <small>{languageLabels[item.language]}版 · v{item.version}</small>
+                <BillingLineDetails lines={item.breakdown} language={item.language} renderId={item.renderId} />
                 {item.incrementalCostUsd !== item.totalCostUsd && (
                   <small>追加費用（累計 {usd.format(item.totalCostUsd)}）</small>
                 )}
@@ -278,7 +344,7 @@ export default async function AdminPage({
         </div>
       </section>
       <section className="panel admin-section">
-        <h2>サービス別利用実費</h2>
+        <h2>サービス別利用原価（累計）</h2>
         <div className="admin-table">
           {Object.entries(providerTotals).map(([provider, amount]) => (
             <div key={provider}>

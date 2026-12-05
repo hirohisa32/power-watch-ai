@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { FilmContinuity } from "@/lib/storyboard/film-continuity";
+import type { VoiceUsageAccounting } from "@/lib/billing/elevenlabs";
+import type { BillingLine } from "@/lib/billing/breakdown";
 import {
   boolean,
   check,
@@ -437,6 +439,9 @@ export const apiUsage = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     provider: text("provider").notNull(),
+    renderId: uuid("render_id").references(() => finalRenders.id, { onDelete: "set null" }),
+    language: projectLanguage("language"),
+    voiceAccounting: jsonb("voice_accounting").$type<VoiceUsageAccounting>(),
     operation: text("operation").notNull(),
     model: text("model").notNull(),
     inputTokens: integer("input_tokens"),
@@ -448,7 +453,12 @@ export const apiUsage = pgTable(
     estimatedCost: real("estimated_cost"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("api_usage_project_idx").on(table.projectId, table.createdAt)],
+  (table) => [
+    index("api_usage_project_idx").on(table.projectId, table.createdAt),
+    index("api_usage_render_idx").on(table.renderId),
+    uniqueIndex("api_usage_render_provider_request_unique")
+      .on(table.renderId, table.provider, table.operation, table.requestId),
+  ],
 );
 
 export const audioRecords = pgTable(
@@ -793,6 +803,7 @@ export const projectCostSettlements = pgTable(
       scale: 6,
       mode: "number",
     }).notNull(),
+    breakdown: jsonb("breakdown").$type<BillingLine[]>(),
     exchangeRateUsdJpy: numeric("exchange_rate_usd_jpy", {
       precision: 14,
       scale: 6,

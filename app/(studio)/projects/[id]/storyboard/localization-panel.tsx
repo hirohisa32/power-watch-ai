@@ -4,7 +4,14 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { languageLabels, type VideoLanguage } from "@/lib/video/languages";
 
-type Quote = { language: VideoLanguage; totalUsd: number | null; narrationUsd: number };
+type Quote = {
+  language: VideoLanguage;
+  totalUsd: number | null;
+  draftUsd: number | null;
+  reviewUsd: number | null;
+  narrationUsd: number;
+  estimatedCredits: number;
+};
 type Version = {
   id: string;
   sourceRenderId: string;
@@ -101,10 +108,14 @@ export function LocalizationPanel({
               </select>
             </label>
             <p className="hint">
-              目標 {targetSeconds}秒 · 翻訳と音声の追加API原価
+              目標 {targetSeconds}秒 · 追加利用料の見積もり
               {quote.totalUsd == null
                 ? ` 未確定（音声の目安 $ ${quote.narrationUsd.toFixed(3)}）`
                 : ` 約 $ ${quote.totalUsd.toFixed(3)}`}
+              <br />
+              翻訳 {quote.draftUsd == null ? "未確定" : `$ ${quote.draftUsd.toFixed(3)}`}
+              {" · "}翻訳レビュー {quote.reviewUsd == null ? "未確定" : `$ ${quote.reviewUsd.toFixed(3)}`}
+              {" · "}音声 約{quote.estimatedCredits.toLocaleString()}文字相当（$ {quote.narrationUsd.toFixed(3)}）
               <br />
               画像・動画生成 $0。レンダー基盤の原価は見積もりに含みません。
             </p>

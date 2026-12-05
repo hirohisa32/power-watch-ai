@@ -37,6 +37,7 @@ import {
 } from "./plan";
 import type { FinalRenderInput } from "./types";
 import { settleCompletedRender } from "@/lib/billing/service";
+import { accountForVoiceUsage } from "@/lib/billing/elevenlabs";
 import { HAYASHI_VOICE } from "@/lib/system-media/config";
 import { forceAlignNarration } from "@/lib/audio/forced-alignment";
 import { applyLocalizedScript } from "./localization";
@@ -119,9 +120,11 @@ export async function processFinalRenderJob(
       renderInput.localization.translationUsd = translationUsd;
       await db.transaction(async (tx) => {
         await tx.insert(apiUsage).values({
-          ...usage, projectId: row.render.projectId, provider: "openai",
+          ...usage, projectId: row.render.projectId, renderId: row.render.id,
+          language: renderInput.language, provider: "openai",
+          requestId: usage.requestId ?? `${jobId}:translation`,
           operation: `localization_translation_${renderInput.language}`, estimatedCost: translationUsd,
-        });
+        }).onConflictDoNothing();
         await tx.update(finalRenders).set({ renderInput, estimatedCost: translationUsd ?? 0 })
           .where(eq(finalRenders.id, row.render.id));
       });
@@ -134,9 +137,11 @@ export async function processFinalRenderJob(
       localized.localization.translationIssues = reviewed.output?.sceneIssues;
       await db.transaction(async (tx) => {
         await tx.insert(apiUsage).values({
-          ...reviewed.usage, projectId: row.render.projectId, provider: "openai",
+          ...reviewed.usage, projectId: row.render.projectId, renderId: row.render.id,
+          language: renderInput.language, provider: "openai",
+          requestId: reviewed.usage.requestId ?? `${jobId}:translation-review`,
           operation: `localization_review_${renderInput.language}`, estimatedCost: reviewUsd,
-        });
+        }).onConflictDoNothing();
         await tx.update(finalRenders).set({ renderInput: localized,
           estimatedCost: (translationUsd ?? 0) + (reviewUsd ?? 0) })
           .where(eq(finalRenders.id, row.render.id));
@@ -221,6 +226,8 @@ export async function processFinalRenderJob(
               .where(eq(audioRecords.id, cachedAudio.id));
             await transaction.insert(apiUsage).values({
               projectId: row.render.projectId,
+              renderId: row.render.id,
+              language: renderInput.language,
               provider: "elevenlabs",
               operation: "forced_alignment",
               model: "forced-alignment",
@@ -277,7 +284,6 @@ export async function processFinalRenderJob(
         )
         .returning();
       audioId = audio.id;
-      const narrationStarted = Date.now();
       const speechSegments = buildSpeechSegments({
         scenes: renderInput.scenes.map((scene) => ({
           sceneId: scene.sceneId,
@@ -292,12 +298,14 @@ export async function processFinalRenderJob(
         narratorVoiceId,
       });
       const generatedSegments: Array<{
-        generated: NarrationResult | NarrationTimestampResult;
         path: string;
         durationMs: number;
         alignment: NarrationAlignmentData;
       }> = [];
+      let narrationCost = 0;
+      let narrationCostUnknown = false;
       for (const [index, segment] of speechSegments.entries()) {
+        const segmentStarted = Date.now();
         const generationInput = {
           originalScript: segment.text,
           text: segment.text,
@@ -310,21 +318,23 @@ export async function processFinalRenderJob(
           .generateWithTimestamps
           ? await dependencies.narration.generateWithTimestamps(generationInput)
           : await dependencies.narration.generate(generationInput);
-        if (renderInput.localization) {
-          const cost = generated.characterCost / 1000 * config.pricePerThousandCharacters;
-          renderInput.localization.narrationUsd = (renderInput.localization.narrationUsd ?? 0) + cost;
-          await db.transaction(async (tx) => {
-            await tx.insert(apiUsage).values({
-              projectId: row.render.projectId, provider: dependencies.narration.name,
-              operation: `localization_narration_${renderInput.language}`, model: config.model,
-              units: generated.characterCost, requestId: generated.requestId,
-              durationMs: Date.now() - narrationStarted, estimatedCost: cost,
-            });
-            await tx.update(finalRenders).set({
-              renderInput, estimatedCost: (renderInput.localization?.translationUsd ?? 0) +
-                (renderInput.localization?.narrationUsd ?? 0),
-            }).where(eq(finalRenders.id, row.render.id));
-          });
+        const charge = accountForVoiceUsage({
+          providerUnits: generated.billedCredits ?? null,
+          estimatedUnits: generated.characterCost,
+          contract: config.contract,
+          legacyRate: config.legacyRate,
+        });
+        const [posted] = await db.insert(apiUsage).values({
+          ...charge,
+          projectId: row.render.projectId, renderId: row.render.id, language: renderInput.language,
+          provider: dependencies.narration.name, model: config.model,
+          operation: renderInput.localization ? `localization_narration_${renderInput.language}` : "narration_generation",
+          requestId: generated.requestId ?? `${jobId}:tts:${index}`,
+          durationMs: Date.now() - segmentStarted,
+        }).onConflictDoNothing().returning({ id: apiUsage.id });
+        if (posted) {
+          narrationCost += charge.estimatedCost ?? 0;
+          narrationCostUnknown ||= charge.estimatedCost == null;
         }
         if (generated.audit)
           await saveElevenLabsGenerationAudit({
@@ -335,7 +345,7 @@ export async function processFinalRenderJob(
             audioRecordId: audio.id,
             videoId: row.render.id,
             requestId: generated.requestId,
-            characterCost: generated.characterCost,
+            characterCost: charge.units ?? undefined,
           });
         const segmentPath = path.join(workDir, `speech-${index}.mp3`);
         await writeFile(segmentPath, generated.bytes);
@@ -348,7 +358,6 @@ export async function processFinalRenderJob(
             : timestamped.normalizedAlignment ?? timestamped.alignment)
           : null;
         generatedSegments.push({
-          generated,
           path: segmentPath,
           durationMs,
           alignment: providerAlignment
@@ -367,12 +376,8 @@ export async function processFinalRenderJob(
       const audioKey = narrationObjectKey(row.render.projectId, audio.id);
       const narrationBytes = new Uint8Array(await readFile(narrationPath));
       await dependencies.upload(audioKey, narrationBytes, "audio/mpeg");
-      const characterCost = generatedSegments.reduce(
-        (sum, segment) => sum + segment.generated.characterCost,
-        0,
-      );
-      const narrationCost = (characterCost / 1000) * config.pricePerThousandCharacters;
-      if (renderInput.localization) renderInput.localization.narrationUsd = narrationCost;
+      if (renderInput.localization)
+        renderInput.localization.narrationUsd = narrationCostUnknown ? undefined : narrationCost;
       await db.transaction(async (transaction) => {
         await transaction
           .update(audioRecords)
@@ -393,20 +398,6 @@ export async function processFinalRenderJob(
           .set({ audioRecordId: audio.id, renderInput,
             estimatedCost: narrationCost + (renderInput.localization?.translationUsd ?? 0), updatedAt: new Date() })
           .where(eq(finalRenders.id, row.render.id));
-        if (!renderInput.localization) await transaction.insert(apiUsage).values({
-          projectId: row.render.projectId,
-          provider: dependencies.narration.name,
-          operation: "narration_generation",
-          model: config.model,
-          units: characterCost,
-          requestId:
-            generatedSegments
-              .map((segment) => segment.generated.requestId)
-              .filter(Boolean)
-              .join(",") || undefined,
-          durationMs: Date.now() - narrationStarted,
-          estimatedCost: narrationCost,
-        });
       });
     }
 
@@ -536,6 +527,8 @@ export async function processFinalRenderJob(
         .where(eq(renderJobs.id, jobId));
       await transaction.insert(apiUsage).values({
         projectId: row.render.projectId,
+        renderId: row.render.id,
+        language: renderInput.language,
         provider: "internal",
         operation: "final_render",
         model: "remotion-ffmpeg-h264-v1",

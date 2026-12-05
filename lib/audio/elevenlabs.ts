@@ -16,6 +16,7 @@ export type NarrationResult = {
   bytes: Uint8Array;
   contentType: string;
   characterCost: number;
+  billedCredits?: number | null;
   requestId?: string;
   audit?: ElevenLabsRequestAudit;
 };
@@ -25,6 +26,12 @@ export type NarrationAlignment = {
   character_start_times_seconds: number[];
   character_end_times_seconds: number[];
 };
+
+function creditHeader(headers: Headers) {
+  const raw = headers.get("character-cost");
+  const value = raw == null || !/^\d+$/.test(raw) ? NaN : Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
+}
 
 export type NarrationTimestampResult = NarrationResult & {
   alignment: NarrationAlignment | null;
@@ -153,12 +160,12 @@ export class ElevenLabsNarrationProvider implements NarrationProvider {
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (!bytes.length) throw new ElevenLabsError("PROVIDER", "生成音声が空でした", true);
-    const headerCost = Number(response.headers.get("character-cost"));
+    const billedCredits = creditHeader(response.headers);
     return {
       bytes,
       contentType: response.headers.get("content-type") || "audio/mpeg",
-      characterCost:
-        Number.isFinite(headerCost) && headerCost > 0 ? headerCost : [...input.text].length,
+      characterCost: billedCredits ?? [...input.text].length,
+      billedCredits,
       requestId: response.headers.get("request-id") || undefined,
       audit: request.audit,
     };
@@ -208,12 +215,12 @@ export class ElevenLabsNarrationProvider implements NarrationProvider {
     };
     if (!body.audio_base64) throw new ElevenLabsError("PROVIDER", "生成音声が空でした", true);
     const bytes = Uint8Array.from(Buffer.from(body.audio_base64, "base64"));
-    const headerCost = Number(response.headers.get("character-cost"));
+    const billedCredits = creditHeader(response.headers);
     return {
       bytes,
       contentType: "audio/mpeg",
-      characterCost:
-        Number.isFinite(headerCost) && headerCost > 0 ? headerCost : [...input.text].length,
+      characterCost: billedCredits ?? [...input.text].length,
+      billedCredits,
       requestId: response.headers.get("request-id") || undefined,
       audit: request.audit,
       alignment: body.alignment ?? null,
