@@ -290,12 +290,18 @@ function splitReadableChunks(text: string, maxCharacters: number) {
     const window = rest.slice(0, maxCharacters + 1);
     let split = -1;
     for (let index = window.length - 1; index >= Math.floor(maxCharacters * 0.55); index -= 1) {
-      if (/[、，,。！？.!? ]/u.test(window[index])) {
+      if (/[、，。！？!? ]/u.test(window[index]) ||
+          /[,.]/u.test(window[index]) && !/[a-z0-9]/iu.test(rest[index + 1] ?? "")) {
         split = index + 1;
         break;
       }
     }
-    if (split < 0) split = maxCharacters;
+    if (split < 0) {
+      split = maxCharacters;
+      // Keep codes such as Cal.23-300PM and 35.5mm whole across subtitle cuts.
+      while (split < rest.length && /[a-z0-9./-]/iu.test(rest[split - 1]) &&
+          /[a-z0-9./-]/iu.test(rest[split])) split += 1;
+    }
     chunks.push(rest.slice(0, split).join("").trim());
     rest = rest.slice(split);
   }
@@ -304,6 +310,8 @@ function splitReadableChunks(text: string, maxCharacters: number) {
 }
 
 function splitSentences(text: string) {
-  const matches = text.match(/[^。！？.!?]+[。！？.!?]?/gu)?.map((value) => value.trim()) ?? [];
-  return matches.filter(Boolean).length ? matches.filter(Boolean) : [text.trim() || " "];
+  const matches = text
+    .split(/(?<=[。！？!?])|(?<!\b(?:Ref|Cal|Mr|Dr)\.)(?<=\.)(?=\s)/giu)
+    .map((value) => value.trim()).filter(Boolean);
+  return matches.length ? matches : [text.trim() || " "];
 }

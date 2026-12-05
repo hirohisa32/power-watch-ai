@@ -26,6 +26,11 @@ import { approvedIllustrationImage, ILLUSTRATION_STAGE, visualReviewSchema } fro
 import { matchesIllustrationKeyframePrompt } from "@/lib/image/prompt";
 import { filmHandoff } from "@/lib/video/film-sequence";
 import type { FinalRenderInput } from "@/lib/render/types";
+import { buildLocalizationInput, canLocalize, estimateLocalization } from "@/lib/render/localization";
+import { localizationModel } from "@/lib/render/localization-provider";
+import { narrationConfig } from "@/lib/audio/config";
+import { videoLanguages } from "@/lib/video/languages";
+import { LocalizationPanel } from "./localization-panel";
 
 export const metadata: Metadata = { title: "動画構成" };
 export const dynamic = "force-dynamic";
@@ -54,12 +59,33 @@ export default async function StoryboardPage({
     .select({ label: assets.label })
     .from(assets)
     .where(eq(assets.projectId, id));
-  const [generations, renders, opening, ending] = await Promise.all([
+  const [generations, allRenders, opening, ending] = await Promise.all([
     listSceneGenerations(id),
     listProjectRenders(id),
     resolveSystemVideoAssetSelection(project.openingAssetId, "opening"),
     resolveSystemVideoAssetSelection(project.endingAssetId, "ending"),
   ]);
+  const renders = allRenders.filter((render) => !(render.renderInput as FinalRenderInput | null)?.localization);
+  const latestCompleted = renders.find((render) => render.status === "completed");
+  const sourceInput = latestCompleted?.renderInput as FinalRenderInput | null;
+  const configuredTarget = project.targetDuration;
+  const localizationSource = canLocalize(sourceInput) && (configuredTarget === 60 || configuredTarget === 90)
+    ? latestCompleted : undefined;
+  const estimates = localizationSource && sourceInput && (configuredTarget === 60 || configuredTarget === 90)
+    ? videoLanguages.filter((language) => language !== sourceInput.language).map((language) => ({
+        language,
+        ...estimateLocalization(buildLocalizationInput(sourceInput, localizationSource.id, language, configuredTarget),
+          localizationModel(), narrationConfig().pricePerThousandCharacters),
+      })) : [];
+  const languageVersions = allRenders.flatMap((render) => {
+    const renderInput = render.renderInput as FinalRenderInput | null;
+    if (!renderInput?.localization) return [];
+    return [{
+      id: render.id, status: render.status, language: renderInput.language, durationMs: render.durationMs,
+      sourceVersion: renders.find((source) => source.id === renderInput.localization?.sourceRenderId)?.version,
+      errorMessage: render.errorMessage, ...renderInput.localization,
+    }];
+  });
   const plannedBodyDuration = calculateStoryBodyDuration(
     project.targetDuration as 60 | 90,
     opening,
@@ -182,7 +208,12 @@ export default async function StoryboardPage({
           createdAt: render.createdAt.toISOString(),
         }))}
         showTechnical={isAdmin}
+        hasLocalization={estimates.length > 0}
       />
+      {(latestCompleted || languageVersions.length > 0) && <LocalizationPanel
+        projectId={id} sourceId={localizationSource?.id} targetSeconds={configuredTarget}
+        quotes={estimates} versions={languageVersions}
+      />}
     </main>
   );
 }

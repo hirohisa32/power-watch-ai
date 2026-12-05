@@ -412,14 +412,21 @@ export function NewProjectForm() {
               ]}
             />
             <Choice
-              title="言語"
+              title="完成動画の言語"
               value={draft.language}
               onChange={(value) => update("language", value as Draft["language"])}
               options={[
                 ["ja", "日本語"],
                 ["en", "英語"],
-                ["zh", "中国語"],
+                ["zh", "中国語（簡体字）"],
               ]}
+              description={
+                <>
+                  <span>台本は日本語で入力できます。英語・中国語を選択すると、動画構成の作成時に選択した言語へ自動翻訳します。</span>
+                  <span>ナレーションは、すべての言語でMr Kenji Hayashiの声を使用します。</span>
+                  <span>固定のオープニング・締め動画の文字は元の表記を維持します。</span>
+                </>
+              }
             />
             <Choice
               title="オープニング"
@@ -595,15 +602,18 @@ function Choice({
   value,
   options,
   onChange,
+  description,
 }: {
   title: string;
   value: string;
   options: string[][];
   onChange: (value: string) => void;
+  description?: React.ReactNode;
 }) {
   return (
     <fieldset className="choice-group">
       <legend>{title}</legend>
+      {description && <div className="choice-description hint">{description}</div>}
       {options.map(([key, label]) => (
         <label key={key} className={value === key ? "selected" : ""}>
           <input

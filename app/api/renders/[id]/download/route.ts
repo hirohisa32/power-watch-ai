@@ -5,6 +5,8 @@ import { getDb } from "@/lib/db";
 import { finalRenders, projects } from "@/lib/db/schema";
 import { apiError } from "@/lib/http";
 import { createReadUrl } from "@/lib/storage";
+import type { FinalRenderInput } from "@/lib/render/types";
+import { videoLanguages } from "@/lib/video/languages";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -12,7 +14,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     if (!user) return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
     const { id } = await params;
     const [render] = await getDb()
-      .select({ outputObjectKey: finalRenders.outputObjectKey, projectId: finalRenders.projectId })
+      .select({ outputObjectKey: finalRenders.outputObjectKey, projectId: finalRenders.projectId,
+        version: finalRenders.version, renderInput: finalRenders.renderInput })
       .from(finalRenders)
       .innerJoin(projects, eq(projects.id, finalRenders.projectId))
       .where(
@@ -25,7 +28,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       .limit(1);
     if (!render?.outputObjectKey)
       return NextResponse.json({ error: "完成動画が見つかりません" }, { status: 404 });
-    const filename = `power-watch-${render.projectId}.mp4`;
+    const input = render.renderInput as FinalRenderInput | null;
+    const variant = input?.localization && videoLanguages.includes(input.language)
+      ? `-${input.language}-v${render.version}` : "";
+    const filename = `power-watch-${render.projectId}${variant}.mp4`;
     return NextResponse.redirect(
       await createReadUrl(render.outputObjectKey, 5 * 60, `attachment; filename="${filename}"`),
     );

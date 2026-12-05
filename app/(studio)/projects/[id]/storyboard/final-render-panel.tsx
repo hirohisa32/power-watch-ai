@@ -24,10 +24,12 @@ export function FinalRenderPanel({
   projectId,
   renders,
   showTechnical,
+  hasLocalization,
 }: {
   projectId: string;
   renders: RenderSummary[];
   showTechnical: boolean;
+  hasLocalization?: boolean;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -162,6 +164,7 @@ export function FinalRenderPanel({
             src={`/api/renders/${completed.id}/video`}
           />
           <div className="nav-actions">
+            {hasLocalization && <a className="btn btn-secondary" href="#alternate-language">別言語版を作る</a>}
             <a className="btn" href="#scene-list">
               このシーンを修正
             </a>

@@ -27,7 +27,7 @@ import { apiUsage, audioRecords, bgmAssets, finalRenders, renderJobs } from "@/l
 import { createReadUrl, uploadPrivateObject } from "@/lib/storage";
 import { createAssSubtitles } from "./ass";
 import { concatSpeechAudio, placeFilmSpeech, probeDurationMs, renderWithFfmpeg } from "./ffmpeg";
-import { planFilmSpeech } from "./film-narration";
+import { planFilmSpeech, planLocalizedSpeech } from "./film-narration";
 import {
   narrationObjectKey,
   renderObjectKey,
@@ -39,6 +39,9 @@ import type { FinalRenderInput } from "./types";
 import { settleCompletedRender } from "@/lib/billing/service";
 import { HAYASHI_VOICE } from "@/lib/system-media/config";
 import { forceAlignNarration } from "@/lib/audio/forced-alignment";
+import { applyLocalizedScript } from "./localization";
+import { reviewTranslation, translateRender } from "./localization-provider";
+import { estimateOpenAiCost } from "@/lib/storyboard/cost";
 
 type WorkerDependencies = {
   narration: NarrationProvider;
@@ -48,6 +51,8 @@ type WorkerDependencies = {
   probe: typeof probeDurationMs;
   composeSpeech: typeof concatSpeechAudio;
   download: typeof downloadPrivateMedia;
+  translate?: typeof translateRender;
+  reviewTranslation?: typeof reviewTranslation;
 };
 
 const defaults = (): WorkerDependencies => ({
@@ -71,10 +76,10 @@ export async function processFinalRenderJob(
     .innerJoin(finalRenders, eq(finalRenders.id, renderJobs.renderId))
     .where(eq(renderJobs.id, jobId))
     .limit(1);
-  if (!row || ["completed", "failed"].includes(row.job.status)) return;
+  if (!row || row.job.status !== "queued") return;
   const now = new Date();
-  await db.transaction(async (transaction) => {
-    await transaction
+  const claimed = await db.transaction(async (transaction) => {
+    const [job] = await transaction
       .update(renderJobs)
       .set({
         status: "rendering",
@@ -82,16 +87,21 @@ export async function processFinalRenderJob(
         startedAt: row.job.startedAt ?? now,
         updatedAt: now,
       })
-      .where(eq(renderJobs.id, jobId));
+      .where(and(eq(renderJobs.id, jobId), eq(renderJobs.status, "queued")))
+      .returning({ id: renderJobs.id });
+    if (!job) return false;
     await transaction
       .update(finalRenders)
       .set({ status: "rendering", errorCode: null, errorMessage: null, updatedAt: now })
       .where(eq(finalRenders.id, row.render.id));
+    return true;
   });
+  if (!claimed) return;
 
   let renderInput = row.render.renderInput as FinalRenderInput;
   let audioId: string | undefined;
   let stage:
+    | "translation"
     | "narration"
     | "audio-upload"
     | "scene-download"
@@ -99,8 +109,43 @@ export async function processFinalRenderJob(
     | "bgm-download"
     | "ffmpeg"
     | "render-upload" = "narration";
-  const workDir = await mkdtemp(path.join(tmpdir(), "power-watch-render-"));
+  let workDir: string | undefined;
   try {
+    workDir = await mkdtemp(path.join(tmpdir(), "power-watch-render-"));
+    if (renderInput.localization) {
+      stage = "translation";
+      const { output, usage } = await (dependencies.translate ?? translateRender)(renderInput);
+      const translationUsd = estimateOpenAiCost(usage);
+      renderInput.localization.translationUsd = translationUsd;
+      await db.transaction(async (tx) => {
+        await tx.insert(apiUsage).values({
+          ...usage, projectId: row.render.projectId, provider: "openai",
+          operation: `localization_translation_${renderInput.language}`, estimatedCost: translationUsd,
+        });
+        await tx.update(finalRenders).set({ renderInput, estimatedCost: translationUsd ?? 0 })
+          .where(eq(finalRenders.id, row.render.id));
+      });
+      if (!output) throw new Error("LOCALIZATION_TRANSLATION_INVALID");
+      const localized = applyLocalizedScript(renderInput, output);
+      const reviewed = await (dependencies.reviewTranslation ?? reviewTranslation)(renderInput, output);
+      const reviewUsd = estimateOpenAiCost(reviewed.usage);
+      const totalTranslationUsd = translationUsd == null || reviewUsd == null ? null : translationUsd + reviewUsd;
+      localized.localization.translationUsd = totalTranslationUsd;
+      localized.localization.translationIssues = reviewed.output?.sceneIssues;
+      await db.transaction(async (tx) => {
+        await tx.insert(apiUsage).values({
+          ...reviewed.usage, projectId: row.render.projectId, provider: "openai",
+          operation: `localization_review_${renderInput.language}`, estimatedCost: reviewUsd,
+        });
+        await tx.update(finalRenders).set({ renderInput: localized,
+          estimatedCost: (translationUsd ?? 0) + (reviewUsd ?? 0) })
+          .where(eq(finalRenders.id, row.render.id));
+      });
+      if (!reviewed.output || reviewed.output.sceneIssues.length)
+        throw new Error("LOCALIZATION_TRANSLATION_REVIEW");
+      renderInput = localized;
+      stage = "narration";
+    }
     const bodyDuration = renderInput.scenes.reduce((sum, scene) => sum + scene.duration, 0);
     const narrationScript = buildNarrationScript(
       renderInput.scenes.map((scene) => ({
@@ -158,7 +203,7 @@ export async function processFinalRenderJob(
       narrationAlignment =
         (cachedAudio.alignment as NarrationAlignmentData | null) ??
         buildDurationFallbackAlignment(script, narrationDurationMs);
-      if (narrationAlignment.source !== "provider") {
+      if (!renderInput.localization && !renderInput.requestedDuration && narrationAlignment.source !== "provider") {
         const alignedAt = Date.now();
         try {
           const forced = await forceAlignNarration({ audio: narrationBytes, text: script });
@@ -211,9 +256,10 @@ export async function processFinalRenderJob(
           });
         }
       }
+      if (renderInput.localization) renderInput.localization.narrationUsd = 0;
       await db
         .update(finalRenders)
-        .set({ audioRecordId: cachedAudio.id, estimatedCost: 0, updatedAt: new Date() })
+        .set({ audioRecordId: cachedAudio.id, estimatedCost: renderInput.localization?.translationUsd ?? 0, updatedAt: new Date() })
         .where(eq(finalRenders.id, row.render.id));
     } else {
       const [audio] = await db
@@ -256,6 +302,7 @@ export async function processFinalRenderJob(
           originalScript: segment.text,
           text: segment.text,
           speed: 1,
+          model: HAYASHI_VOICE.model,
           voiceId: narratorVoiceId,
           language: renderInput.language,
         } as const;
@@ -263,6 +310,22 @@ export async function processFinalRenderJob(
           .generateWithTimestamps
           ? await dependencies.narration.generateWithTimestamps(generationInput)
           : await dependencies.narration.generate(generationInput);
+        if (renderInput.localization) {
+          const cost = generated.characterCost / 1000 * config.pricePerThousandCharacters;
+          renderInput.localization.narrationUsd = (renderInput.localization.narrationUsd ?? 0) + cost;
+          await db.transaction(async (tx) => {
+            await tx.insert(apiUsage).values({
+              projectId: row.render.projectId, provider: dependencies.narration.name,
+              operation: `localization_narration_${renderInput.language}`, model: config.model,
+              units: generated.characterCost, requestId: generated.requestId,
+              durationMs: Date.now() - narrationStarted, estimatedCost: cost,
+            });
+            await tx.update(finalRenders).set({
+              renderInput, estimatedCost: (renderInput.localization?.translationUsd ?? 0) +
+                (renderInput.localization?.narrationUsd ?? 0),
+            }).where(eq(finalRenders.id, row.render.id));
+          });
+        }
         if (generated.audit)
           await saveElevenLabsGenerationAudit({
             audit: generated.audit,
@@ -280,7 +343,9 @@ export async function processFinalRenderJob(
         const timestamped =
           "normalizedAlignment" in generated ? (generated as NarrationTimestampResult) : null;
         const providerAlignment = timestamped
-          ? (timestamped.normalizedAlignment ?? timestamped.alignment)
+          ? (renderInput.requestedDuration || renderInput.localization
+            ? timestamped.alignment ?? timestamped.normalizedAlignment
+            : timestamped.normalizedAlignment ?? timestamped.alignment)
           : null;
         generatedSegments.push({
           generated,
@@ -307,6 +372,7 @@ export async function processFinalRenderJob(
         0,
       );
       const narrationCost = (characterCost / 1000) * config.pricePerThousandCharacters;
+      if (renderInput.localization) renderInput.localization.narrationUsd = narrationCost;
       await db.transaction(async (transaction) => {
         await transaction
           .update(audioRecords)
@@ -324,9 +390,10 @@ export async function processFinalRenderJob(
           .where(eq(audioRecords.id, audio.id));
         await transaction
           .update(finalRenders)
-          .set({ audioRecordId: audio.id, estimatedCost: narrationCost, updatedAt: new Date() })
+          .set({ audioRecordId: audio.id, renderInput,
+            estimatedCost: narrationCost + (renderInput.localization?.translationUsd ?? 0), updatedAt: new Date() })
           .where(eq(finalRenders.id, row.render.id));
-        await transaction.insert(apiUsage).values({
+        if (!renderInput.localization) await transaction.insert(apiUsage).values({
           projectId: row.render.projectId,
           provider: dependencies.narration.name,
           operation: "narration_generation",
@@ -349,7 +416,13 @@ export async function processFinalRenderJob(
     narrationAlignment ??= buildDurationFallbackAlignment(script, narrationDurationMs);
     let mixedNarrationPath = narrationPath;
     const filmTimeline = renderInput.scenes.length > 0 && renderInput.scenes.every((scene) => scene.filmContinuity);
-    if (filmTimeline) {
+    if (renderInput.requestedDuration || renderInput.localization) {
+      const timed = planLocalizedSpeech(renderInput, narrationAlignment, narrationDurationMs);
+      mixedNarrationPath = path.join(workDir, "placed-narration.wav");
+      await placeFilmSpeech(narrationPath, mixedNarrationPath, timed.edits);
+      renderInput = { ...timed.input, alignment: narrationAlignment, subtitles: timed.subtitles,
+        filmNarrationTiming: "scene_aligned" };
+    } else if (filmTimeline) {
       const edits = planFilmSpeech(renderInput, narrationAlignment, narrationDurationMs);
       if (edits) {
         mixedNarrationPath = path.join(workDir, "placed-narration.wav");
@@ -430,7 +503,10 @@ export async function processFinalRenderJob(
     });
     const output = new Uint8Array(await readFile(outputPath));
     if (!output.length) throw new Error("FFMPEG_EMPTY_OUTPUT");
-    const renderedDurationMs = filmTimeline ? await dependencies.probe(outputPath) : null;
+    const targetSeconds = renderInput.requestedDuration ?? renderInput.localization?.targetSeconds;
+    const renderedDurationMs = filmTimeline || targetSeconds ? await dependencies.probe(outputPath) : null;
+    if (targetSeconds && (!renderedDurationMs || Math.abs(renderedDurationMs - targetSeconds * 1000) > 350))
+      throw new Error("LOCALIZATION_FINAL_DURATION_MISMATCH");
     stage = "render-upload";
     const outputKey = renderObjectKey(row.render.projectId, row.render.id);
     await dependencies.upload(outputKey, output, "video/mp4");
@@ -487,7 +563,7 @@ export async function processFinalRenderJob(
     });
     await failFinalRender(jobId, row.render.id, audioId, stage, error);
   } finally {
-    await rm(workDir, { recursive: true, force: true });
+    if (workDir) await rm(workDir, { recursive: true, force: true });
   }
 }
 
@@ -630,6 +706,15 @@ async function failFinalRender(
 }
 
 function renderError(stage: string, error: unknown) {
+  if (error instanceof Error && error.message.startsWith("LOCALIZATION_")) {
+    const code = error.message;
+    const message = code.includes("FACTS_OMITTED") ? "翻訳で保持すべき商品情報が省略されています。" :
+      code.includes("FACTS_CHANGED") ? "原文と翻訳の型番、数値、または商品用語が一致しません。" :
+      code.includes("NARRATION") ? "ナレーションとシーンの尺が合いません。原稿または編集タイミングを確認してください。" :
+      code.includes("DURATION") ? "完成動画が目標尺に収まりませんでした。" :
+      "訳文または画面テキストを確認できませんでした。";
+    return { code, message };
+  }
   if (error instanceof ElevenLabsError)
     return { code: `ELEVENLABS_${error.code}`, message: error.message };
   if (error instanceof Error && error.message === "NARRATION_TOO_LONG")
@@ -643,6 +728,7 @@ function renderError(stage: string, error: unknown) {
       message: "ナレーションが本編の尺を超えています。台本を短くするか、目標尺を見直してください。",
     };
   const map: Record<string, { code: string; message: string }> = {
+    translation: { code: "LOCALIZATION_TRANSLATION_FAILED", message: "別言語の原稿を作成できませんでした。" },
     "audio-upload": { code: "R2_AUDIO_UPLOAD_FAILED", message: "NarrationのR2保存に失敗しました" },
     "scene-download": { code: "MISSING_SCENE_VIDEO", message: "Scene動画を取得できませんでした" },
     "system-media-download": {

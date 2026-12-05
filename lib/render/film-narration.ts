@@ -1,11 +1,12 @@
-import { buildNarrationScript, type NarrationAlignmentData } from "@/lib/audio/timing";
+import { buildAlignedSubtitleCues, buildNarrationScript, type NarrationAlignmentData } from "@/lib/audio/timing";
 import type { FinalRenderInput } from "./types";
+import { buildFinalRenderInput } from "./plan";
 
 export type FilmSpeechEdit = { startMs: number; endMs: number; atMs: number };
 
 /** Split only inside a provider-measured gap. A doubtful match requires review. */
 export function planFilmSpeech(
-  input: FinalRenderInput, alignment: NarrationAlignmentData, audioMs: number,
+  input: FinalRenderInput, alignment: NarrationAlignmentData, audioMs: number, allowRetiming = false,
 ): FilmSpeechEdit[] | null {
   if (alignment.source !== "provider" || input.scenes.some((scene) => scene.dialogue?.length)) return null;
   const visible = alignment.characters.flatMap((character, index) =>
@@ -38,5 +39,48 @@ export function planFilmSpeech(
     (group.speechStart + groups[i].speechEnd) / 2,
   )), audioMs];
   const edits = groups.map(({ atMs }, i) => ({ atMs, startMs: cuts[i], endMs: cuts[i + 1] }));
-  return edits.some((edit, i) => edit.atMs + edit.endMs - edit.startMs > groups[i].limitMs) ? null : edits;
+  return !allowRetiming && edits.some((edit, i) => edit.atMs + edit.endMs - edit.startMs > groups[i].limitMs) ? null : edits;
+}
+
+export function planLocalizedSpeech(input: FinalRenderInput, alignment: NarrationAlignmentData, audioMs: number) {
+  const measured = audioMs > 0 ? planFilmSpeech(input, alignment, audioMs, true) : null;
+  if (!measured) throw new Error("LOCALIZATION_NARRATION_TIMING");
+  const planned = input.scenes.map((scene) => scene.duration);
+  const bodySeconds = planned.reduce((sum, duration) => sum + duration, 0);
+  let speechIndex = 0;
+  const minimum = input.scenes.map((scene) => {
+    const edit = scene.narration.trim() ? measured[speechIndex++] : null;
+    return Math.max(scene.duration * 0.75, edit ? (edit.endMs - edit.startMs + 34) / 1000 : 0);
+  });
+  const totalMinimum = minimum.reduce((sum, duration) => sum + duration, 0);
+  if (totalMinimum > bodySeconds) throw new Error("LOCALIZATION_NARRATION_TIMING");
+  // Shift existing cuts only where a spoken line requires more time. Split the
+  // remaining runtime using the original scene preferences.
+  const preferred = planned.map((duration, i) => Math.max(0, duration - minimum[i]));
+  const totalPreferred = preferred.reduce((sum, seconds) => sum + seconds, 0);
+  const scenes = input.scenes.map((scene, i) => ({
+    ...scene,
+    duration: minimum[i] + (bodySeconds - totalMinimum) * (totalPreferred > 0
+      ? preferred[i] / totalPreferred : scene.duration / bodySeconds),
+  }));
+  if (scenes.some((scene, i) => scene.duration > planned[i] * 1.4))
+    throw new Error("LOCALIZATION_NARRATION_TIMING");
+  const timedInput = { ...input, ...buildFinalRenderInput({ ...input, scenes, totalSceneCount: scenes.length }),
+    totalDuration: input.totalDuration };
+  const edits = planFilmSpeech(timedInput, alignment, audioMs);
+  if (!edits) throw new Error("LOCALIZATION_NARRATION_TIMING");
+  if (input.narrationSubtitlesEnabled === false) return { edits, subtitles: [], input: timedInput };
+  const spoken = scenes.filter((scene) => scene.narration.trim()).map((scene) => ({
+    ...scene, id: scene.sceneId,
+  }));
+  const byScene = new Map(spoken.map(({ id }, index) => [id, edits[index]]));
+  const subtitles = buildAlignedSubtitleCues(spoken, alignment, 0, input.language).flatMap((cue) => {
+    const edit = byScene.get(cue.sceneId);
+    if (!edit) return [];
+    const start = Math.max(edit.startMs, cue.startMs);
+    const end = Math.min(edit.endMs, cue.endMs);
+    if (end <= start) return [];
+    return [{ ...cue, startMs: start - edit.startMs + edit.atMs, endMs: end - edit.startMs + edit.atMs }];
+  });
+  return { edits, subtitles, input: timedInput };
 }

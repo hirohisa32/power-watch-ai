@@ -62,7 +62,7 @@ export function buildFinalRenderInput(input: {
         startMs: cursorMs + Math.min(650, durationMs * 0.18),
         endMs: cursorMs + durationMs - 300,
         primary: "POWER WATCH",
-        secondary: "TIME, REMEMBERED.",
+        secondary: { ja: "時を、記憶する。", en: "TIME, REMEMBERED.", zh: "铭记时光。" }[input.language],
       });
     if (scene.year || scene.location)
       overlays.push({

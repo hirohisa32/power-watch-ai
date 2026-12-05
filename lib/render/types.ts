@@ -60,6 +60,7 @@ export type FinalRenderInput = {
   bgmKey: string;
   narrationSubtitlesEnabled?: boolean;
   totalDuration: number;
+  requestedDuration?: 60 | 90;
   missingSceneCount: number;
   scenes: RenderScene[];
   subtitles: SubtitleCue[];
@@ -69,6 +70,15 @@ export type FinalRenderInput = {
   endingAsset: RenderSystemAsset | null;
   alignment?: import("@/lib/audio/timing").NarrationAlignmentData | null;
   filmNarrationTiming?: "scene_aligned" | "review";
+  localization?: {
+    sourceRenderId: string;
+    sourceLanguage: "ja" | "en" | "zh";
+    targetSeconds: 60 | 90;
+    translationUsd?: number | null;
+    narrationUsd?: number;
+    omittedDetails?: Array<{ sceneId: string; sourceExcerpt: string }>;
+    translationIssues?: Array<{ sceneId: string; kind: string; explanation: string }>;
+  };
   assetReview?: Array<{
     sceneId: string;
     storyBeatId: string | null;

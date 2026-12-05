@@ -1,5 +1,6 @@
 import { serializePresetGuide } from "@/lib/storyboard/presets";
 import { EPOCA_STORY_STYLE, serializeEpocaStoryStyle } from "@/lib/storyboard/styles/epoca-story";
+import { WATCH_FACT_INSTRUCTION } from "@/lib/storyboard/watch-facts";
 
 type StoryboardPromptInput = {
   script: string;
@@ -37,6 +38,7 @@ NON-NEGOTIABLE RULES
 6. The story script, factual content, narration and product evidence are the same in both visual styles. Style changes only the historical/editorial scene rendering.
 7. visualPrompt must be concise English and directly usable by a video model. Include subject, environment, era, composition, camera/lens feel, lighting, motion, color, and cinematic direction. Never ask the model to render subtitles, titles, logos, dates, locations, labels, UI, or any other readable text.
 8. title, narration, and subtitle must be natural ${languageName[input.language]}. title is an internal editor label and is never viewer-facing. subtitle must be the same narration sentence or a shorter verbatim excerpt from it—never a scene title or description.
+8c. Use ${languageName[input.language]} for dialogue and viewer-facing location and evidence text. Keep approved proper names and exact data. ${WATCH_FACT_INSTRUCTION}
 8a. Treat every Scene as one Story Beat. narrationSegmentId must be unique (segment-01, segment-02...). storyPhase must advance the ordered six-phase arc. visualIntent must state why this exact visual proves or advances the narration. visualSubject must name the primary visible subject. historicalPeriod, location and characterId must agree with the narration; use null only when genuinely inapplicable. visualType must be story, product_photo, technical, or environment.
 8aa. Keep narration and visual metadata machine-verifiable without weakening the story: visualIntent or visualSubject must repeat the narration's concrete subject, action, place, era, mechanism, or product term. When characterId is non-null, include that exact characterId in visualIntent. Never use only abstract mood words as the visual connection.
 8b. For product_photo Scenes, set productPhotoRole to the semantically correct role (front, dial, case, side, crown, caseback, movement, engraving, bracelet, hero). Never reuse the same photograph in consecutive Scenes and do not repeat the same composition role more than twice. Product-photo duration should normally be 3–5 seconds; documentary evidence may be 4–6 seconds.
@@ -44,7 +46,7 @@ NON-NEGOTIABLE RULES
 10. Product Evidence keeps the original photo pixels and identity. Permitted editorial motion is limited to slow camera crop/dolly, mask reveal, rack-focus-style blur, light/reflection overlay, shadow movement, foreground depth, grain, match cut and text. Never redraw, stylize, reconstruct, morph, generatively fill, alter or hallucinate dial, hands, indices, logo, bezel, case, crown, bracelet, engraving, serial, movement, patina or scratches.
 11. Establish a stable visual identity for every recurring named character (face shape, age, hair, wardrobe, build, and palette) and repeat it verbatim in that character's visualPrompt.
 12. Use year and location only when supported by the script. They will be exact post-production overlays, not generated inside the video.
-13. Keep narration comfortably speakable within each scene duration. Use natural sentence endings, causal bridges, and breathing room; never compensate with unnatural speed.
+13. Keep narration comfortably speakable in ${languageName[input.language]} within each scene duration. Use natural sentence endings, causal bridges, and breathing room; compress descriptive phrasing before touching product facts and never compensate with unnatural speed.
 14. Set narrationTone when a specific delivery such as documentary, solemn, tense, warm, or energetic is useful.
 15. Use dialogue only for words actually supported by the supplied script. Each dialogue item must identify a stable speaker name and tone. Do not turn ordinary narration into invented quotes.
 16. Viewer-facing text is limited to concise narration subtitles and supported year/location or factual evidence labels. Internal scene labels, descriptions, preset names, prompts and generated readable text must never appear.

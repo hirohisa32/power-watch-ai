@@ -18,6 +18,19 @@ describe("ElevenLabs narration adapter", () => {
     delete process.env.ELEVENLABS_MODEL;
   });
 
+  it.each(["ja", "en", "zh"] as const)("uses Hayashi and v4 for %s timestamped narration", async (language) => {
+    const fetcher = vi.fn().mockResolvedValue(Response.json({
+      audio_base64: Buffer.from([1]).toString("base64"),
+      alignment: null, normalized_alignment: null,
+    }));
+    await new ElevenLabsNarrationProvider(fetcher).generateWithTimestamps({ text: "Ref.3548", speed: 1, language });
+    expect(fetcher.mock.calls[0][0]).toContain(`/text-to-speech/${HAYASHI_VOICE.voiceId}/with-timestamps`);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({
+      model_id: "eleven_v4", language_code: language, voice_settings: { speed: 1 },
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("sends one server-side v4 TTS request and records character cost", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       new Response(new Uint8Array([1, 2, 3]), {

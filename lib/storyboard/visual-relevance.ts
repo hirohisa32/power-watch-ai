@@ -65,16 +65,16 @@ function semanticConceptMatch(narration: string, visual: string) {
 }
 
 const PRODUCT_ROLE_PATTERNS: Record<string, RegExp> = {
-  front: /時計|一本|全体|正面/iu,
-  dial: /文字盤|ダイヤル|針|インデックス|ベゼル|クルー?ド・パリ/iu,
-  case: /ケース|金無垢/iu,
-  side: /ケース|側面|リューズ|竜頭/iu,
-  crown: /リューズ|竜頭|クラウン/iu,
-  caseback: /裏蓋|ケース|刻印|マーク/iu,
-  movement: /ムーブメント|機械|機構|キャリバー|スワンネック|シャトン/iu,
-  engraving: /刻印|マーク|シリアル|銘/iu,
-  bracelet: /ブレスレット|ベルト|クラスプ/iu,
-  hero: /時計|一本|全体|美しい|特別/iu,
+  front: /時計|一本|全体|正面|腕表|手表|\bwatch\b/iu,
+  dial: /文字盤|ダイヤル|針|インデックス|ベゼル|クルー?ド・パリ|表盘|指针|刻度|表圈|\b(?:dial|hands|bezel|indices)\b/iu,
+  case: /ケース|金無垢|表壳|足金|\b(?:case|solid gold)\b/iu,
+  side: /ケース|側面|リューズ|竜頭|表壳|侧面|表冠|\b(?:case|side|crown)\b/iu,
+  crown: /リューズ|竜頭|クラウン|表冠|\bcrown\b/iu,
+  caseback: /裏蓋|ケース|刻印|マーク|底盖|表背|\bcase\s?back\b/iu,
+  movement: /ムーブメント|機械|機構|キャリバー|スワンネック|シャトン|机芯|鹅颈|\b(?:movement|calib(?:re|er)|cal\.)/iu,
+  engraving: /刻印|マーク|シリアル|銘|刻字|铭文|序列号|\b(?:engraving|hallmark|serial)\b/iu,
+  bracelet: /ブレスレット|ベルト|クラスプ|表链|表带|表扣|\b(?:bracelet|strap|clasp)\b/iu,
+  hero: /時計|一本|全体|美しい|特別|腕表|手表|\bwatch\b/iu,
 };
 
 export function evaluateVisualRelevance(input: VisualRelevanceInput): VisualRelevanceResult {

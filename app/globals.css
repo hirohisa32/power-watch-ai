@@ -3124,3 +3124,10 @@ h3 {
   object-fit: contain;
   background: var(--ink);
 }
+.choice-description { display: grid; gap: .35rem; overflow-wrap: anywhere; margin-block-end: .75rem; }
+.localization-panel { display: grid; gap: .85rem; min-width: 0; }
+.localization-panel > .btn { justify-self: start; max-width: 100%; min-height: 44px; white-space: normal; }
+.localization-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; min-width: 0; }
+.localization-controls label { display: grid; gap: .35rem; max-width: 100%; }
+.localization-controls select { min-height: 44px; max-width: 100%; }
+.localization-version { min-width: 0; border-top: 1px solid var(--line); padding-block-start: .8rem; }

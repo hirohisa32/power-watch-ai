@@ -27,6 +27,7 @@ import { listProjectRenders } from "@/lib/render/repository";
 import { getProjectWorkflowStatus } from "@/lib/ui/project-workflow";
 import { ProjectSubnav } from "./project-subnav";
 import { HAYASHI_VOICE } from "@/lib/system-media/config";
+import type { FinalRenderInput } from "@/lib/render/types";
 
 export const metadata: Metadata = { title: "プロジェクト詳細" };
 export const dynamic = "force-dynamic";
@@ -49,13 +50,14 @@ export default async function ProjectDetail({
     .limit(1);
   if (!project) notFound();
   const images = await db.select().from(assets).where(eq(assets.projectId, project.id));
-  const [activeStoryboard, generations, renders, mediaAssets, music] = await Promise.all([
+  const [activeStoryboard, generations, allRenders, mediaAssets, music] = await Promise.all([
     getActiveStoryboard(id),
     listSceneGenerations(id),
     listProjectRenders(id),
     db.select().from(systemVideoAssets),
     listActiveBgm(),
   ]);
+  const renders = allRenders.filter((render) => !(render.renderInput as FinalRenderInput | null)?.localization);
   const workflow = getProjectWorkflowStatus({
     hasStoryboard: Boolean(activeStoryboard),
     scenes: activeStoryboard?.scenes ?? [],

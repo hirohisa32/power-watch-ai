@@ -27,6 +27,10 @@ function prepareFinalRenderAssets() {
   const fontOutput = join(output, "fonts");
   mkdirSync(fontOutput, { recursive: true });
   copyFileSync(fontFile, join(fontOutput, `NotoSansJP${extname(fontFile)}`));
+  const simplifiedChinese = packageRoot(require, "@embedpdf/fonts-sc");
+  const chineseFont = "NotoSansHans-Bold.otf";
+  copyFileSync(join(simplifiedChinese, "fonts", chineseFont), join(fontOutput, chineseFont));
+  copyFileSync(join(simplifiedChinese, "LICENSE"), join(output, "OFL-fonts-sc.txt"));
 }
 
 function packageRoot(require, packageName) {

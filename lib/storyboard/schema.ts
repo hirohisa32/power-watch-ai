@@ -83,6 +83,9 @@ export type StoryboardOutput = z.infer<typeof storyboardOutputSchema>;
 
 export type StoryboardValidationCode =
   | "invalid_schema"
+  | "translation_language"
+  | "translation_facts_changed"
+  | "translation_facts_omitted"
   | "scene_order"
   | "film_continuity"
   | "duration_unreachable"

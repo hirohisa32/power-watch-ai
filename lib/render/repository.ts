@@ -19,6 +19,7 @@ import { isFixedOpeningScene } from "@/lib/opening/policy";
 import { assertProjectAssetIsolation } from "./asset-isolation";
 import { assertStoryQuality, type StoryQualityScores } from "@/lib/storyboard/story-quality";
 import { ILLUSTRATION_STAGE } from "@/lib/image/illustration-review";
+import { fitRenderToTarget } from "./localization";
 
 export class RenderRequestError extends Error {
   name = "RenderRequestError";
@@ -269,6 +270,15 @@ export async function createFinalRenderJob(input: { projectId: string; userId: s
         openingAsset: openingAsset ? toRenderSystemAsset(openingAsset) : null,
         endingAsset: endingAsset ? toRenderSystemAsset(endingAsset) : null,
       });
+      if (project.targetDuration === 60 || project.targetDuration === 90) {
+        renderInput = fitRenderToTarget(renderInput, project.targetDuration);
+        renderInput.scenes = renderInput.scenes.map((scene) => ({
+          ...scene,
+          narration: [scene.narration, ...(scene.dialogue ?? []).map((line) => line.text)]
+            .map((text) => text.trim()).filter(Boolean).join(" "),
+          dialogue: [],
+        }));
+      }
       renderInput.assetReview = assetReview;
     } catch (error) {
       if (error instanceof Error && error.message === "MISSING_SCENE_VIDEO")
