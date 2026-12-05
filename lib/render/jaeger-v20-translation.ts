@@ -29,7 +29,7 @@ const scenes = [
     "法国市场", "1940年代", "法国"],
   ["6497347c-4ba3-41ec-8a6a-f347edab7085",
     "The case hallmark also tells us where it came from.", "FRENCH HALLMARK", null, null,
-    "表壳上的印记，也诉说着它的来处。", "法国印记", null, null],
+    "表壳上的印记，也诉说着它的来处。", "法国鉴定印记", null, null],
   ["e34461d3-2859-4648-aea7-530336b61bdf",
     "Craftsmen moved from France to Geneva. Their story helped lay the foundations of Swiss watchmaking.",
     "FRANCE → GENEVA", "Late 16th century", "From France to Geneva",
@@ -51,7 +51,7 @@ const scenes = [
 
 export function jaegerV20ReviewDraft(input: FinalRenderInput): LocalizedScript | undefined {
   if (input.localization?.developmentValidation !== true ||
-    input.localization.translationGateRevision !== 3 ||
+    (input.localization.translationGateRevision !== 3 && input.localization.translationGateRevision !== 4) ||
     input.localization.sourceRenderId !== jaegerLanguageQa.sourceRenderId ||
     input.language === "ja") return;
   if (input.scenes.length !== scenes.length ||

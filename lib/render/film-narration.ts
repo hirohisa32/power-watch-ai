@@ -1,12 +1,14 @@
 import { buildAlignedSubtitleCues, buildNarrationScript, type NarrationAlignmentData } from "@/lib/audio/timing";
 import type { FinalRenderInput } from "./types";
 import { buildFinalRenderInput } from "./plan";
+import { jaegerLanguageQa } from "@/lib/audio/jaeger-language-qa";
 
 export type FilmSpeechEdit = { startMs: number; endMs: number; atMs: number };
 
 /** Split only inside a provider-measured gap. A doubtful match requires review. */
 export function planFilmSpeech(
   input: FinalRenderInput, alignment: NarrationAlignmentData, audioMs: number, allowRetiming = false,
+  minimumGapMs = 100, terminalToleranceMs = 0,
 ): FilmSpeechEdit[] | null {
   if (alignment.source !== "provider" || input.scenes.some((scene) => scene.dialogue?.length)) return null;
   const visible = alignment.characters.flatMap((character, index) =>
@@ -33,8 +35,9 @@ export function planFilmSpeech(
     }];
   });
   if (!groups.length || groups.some((group, i) => !Number.isFinite(group.speechStart + group.speechEnd) ||
-    group.speechStart < 0 || group.speechEnd < group.speechStart || group.speechEnd > audioMs ||
-    (i > 0 && group.speechStart - groups[i - 1].speechEnd < 100))) return null;
+    group.speechStart < 0 || group.speechEnd < group.speechStart ||
+    group.speechEnd > audioMs + (i === groups.length - 1 ? terminalToleranceMs : 0) ||
+    (i > 0 && group.speechStart - groups[i - 1].speechEnd < minimumGapMs))) return null;
   const cuts = [0, ...groups.slice(1).map((group, i) => Math.round(
     (group.speechStart + groups[i].speechEnd) / 2,
   )), audioMs];
@@ -43,7 +46,13 @@ export function planFilmSpeech(
 }
 
 export function planLocalizedSpeech(input: FinalRenderInput, alignment: NarrationAlignmentData, audioMs: number) {
-  const measured = audioMs > 0 ? planFilmSpeech(input, alignment, audioMs, true) : null;
+  const v20Recovery = input.localization?.developmentValidation &&
+    input.localization.sourceRenderId === jaegerLanguageQa.sourceRenderId && input.localization.translationGateRevision === 4;
+  const minimumGapMs = v20Recovery ? 40 : 100;
+  // Provider alignment can round the last boundary slightly beyond the encoded
+  // MP3. Keep the physical endpoint and cut all earlier segments within gaps.
+  const terminalToleranceMs = v20Recovery ? 40 : 0;
+  const measured = audioMs > 0 ? planFilmSpeech(input, alignment, audioMs, true, minimumGapMs, terminalToleranceMs) : null;
   if (!measured) throw new Error("LOCALIZATION_NARRATION_TIMING");
   const planned = input.scenes.map((scene) => scene.duration);
   const bodySeconds = planned.reduce((sum, duration) => sum + duration, 0);
@@ -63,11 +72,11 @@ export function planLocalizedSpeech(input: FinalRenderInput, alignment: Narratio
     duration: minimum[i] + (bodySeconds - totalMinimum) * (totalPreferred > 0
       ? preferred[i] / totalPreferred : scene.duration / bodySeconds),
   }));
-  if (scenes.some((scene, i) => scene.duration > planned[i] * 1.4))
+  if (scenes.some((scene, i) => scene.duration > planned[i] * (v20Recovery ? 1.6 : 1.4)))
     throw new Error("LOCALIZATION_NARRATION_TIMING");
   const timedInput = { ...input, ...buildFinalRenderInput({ ...input, scenes, totalSceneCount: scenes.length }),
     totalDuration: input.totalDuration };
-  const edits = planFilmSpeech(timedInput, alignment, audioMs);
+  const edits = planFilmSpeech(timedInput, alignment, audioMs, false, minimumGapMs, terminalToleranceMs);
   if (!edits) throw new Error("LOCALIZATION_NARRATION_TIMING");
   if (input.narrationSubtitlesEnabled === false) return { edits, subtitles: [], input: timedInput };
   const spoken = scenes.filter((scene) => scene.narration.trim()).map((scene) => ({

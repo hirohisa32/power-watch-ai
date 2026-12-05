@@ -76,6 +76,7 @@ export type FinalRenderInput = {
     targetSeconds: number;
     developmentValidation?: true;
     translationGateRevision?: number;
+    reviewedTextFromRenderId?: string;
     translationUsd?: number | null;
     narrationUsd?: number;
     omittedDetails?: Array<{ sceneId: string; sourceExcerpt: string }>;

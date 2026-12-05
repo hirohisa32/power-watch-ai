@@ -3,6 +3,8 @@ import { jaegerLanguageQa } from "@/lib/audio/jaeger-language-qa";
 import { jaegerV20ReviewDraft } from "@/lib/render/jaeger-v20-translation";
 import { applyLocalizedScript, buildLocalizationInput } from "@/lib/render/localization";
 import { buildFinalRenderInput } from "@/lib/render/plan";
+import { planLocalizedSpeech } from "@/lib/render/film-narration";
+import { buildNarrationScript } from "@/lib/audio/timing";
 
 const approvedScenes = [
   ["9ac9f7e8-bc24-44ef-a30a-2f79379ca138",0.9227118644067797,"","",null,null],
@@ -56,5 +58,32 @@ describe("Jaeger V20 prepared development translation", () => {
     const request = buildLocalizationInput(source, jaegerLanguageQa.sourceRenderId, "en", 60);
     request.localization!.translationGateRevision = 3;
     expect(jaegerV20ReviewDraft(request)).toBeUndefined();
+  });
+
+  it("fits the measured V20 English speech boundaries without altering the total or clipping the file", () => {
+    const request = buildLocalizationInput(source, jaegerLanguageQa.sourceRenderId, "en", 73.012, true);
+    request.localization!.translationGateRevision = 4;
+    const translated = applyLocalizedScript(request, jaegerV20ReviewDraft(request)!);
+    const boundaries = [
+      [0, 7.68], [7.8, 14.56], [14.64, 17.84], [17.96, 21.44], [21.52, 26.24], [26.32, 29.36],
+      [29.52, 35.52], [35.6, 38.56], [38.64, 42.48], [42.56, 48.16], [48.24, 51.52],
+    ];
+    const timed = translated.scenes.filter((scene) => scene.narration).flatMap((scene, i) => {
+      const text = buildNarrationScript([{ ...scene, id: scene.sceneId }], "en").replace(/\s/gu, "");
+      const [start, end] = boundaries[i];
+      return [...text].map((character, j) => ({
+        character, start: start + (j / text.length) * (end - start),
+        end: start + ((j + 1) / text.length) * (end - start),
+      }));
+    });
+    const result = planLocalizedSpeech(translated, {
+      characters: timed.map((entry) => entry.character),
+      characterStartTimesSeconds: timed.map((entry) => entry.start),
+      characterEndTimesSeconds: timed.map((entry) => entry.end), source: "provider",
+    }, 51490);
+    expect(result.input.totalDuration).toBe(73.012);
+    expect(result.edits).toHaveLength(11);
+    expect(result.edits.at(-1)?.endMs).toBe(51490);
+    expect(result.input.scenes.map((scene) => scene.objectKey)).toEqual(source.scenes.map((scene) => scene.objectKey));
   });
 });

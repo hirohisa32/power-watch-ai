@@ -62,14 +62,24 @@ export async function createLocalizedRenderJob(input: {
       )
       .orderBy(desc(finalRenders.version))
       .limit(1);
-    const previousRevision =
-      (existing?.render.renderInput as FinalRenderInput | null)?.localization?.translationGateRevision;
+    const previousInput = existing?.render.renderInput as FinalRenderInput | null;
+    const previousLocale = previousInput?.localization;
+    const previousRevision = previousLocale?.translationGateRevision;
     const textGateFailed = input.developmentValidation && existing?.render.status === "failed" &&
       existing.job.status === "failed" && (existing.render.errorCode === "LOCALIZATION_OVERLAY_MISMATCH" ||
         existing.render.errorCode === "LOCALIZATION_FACTS_CHANGED");
     const usePreparedDraft = textGateFailed && previousRevision === 2 &&
       input.sourceRenderId === jaegerLanguageQa.sourceRenderId && input.language !== "ja";
-    if (existing && !(textGateFailed && previousRevision == null) && !usePreparedDraft) return existing;
+    const recoverV20 = input.developmentValidation && input.sourceRenderId === jaegerLanguageQa.sourceRenderId &&
+      previousRevision === 3 && existing?.render.status === "failed" && existing.job.status === "failed";
+    const reuseApprovedEnglish = recoverV20 && input.language === "en" &&
+      existing.render.errorCode === "LOCALIZATION_NARRATION_TIMING" && previousLocale?.translationIssues?.length === 0;
+    const fixChineseHallmark = recoverV20 && input.language === "zh" &&
+      existing.render.errorCode === "LOCALIZATION_TRANSLATION_REVIEW" &&
+      previousLocale?.translationIssues?.length === 1 &&
+      previousLocale.translationIssues[0].sceneId === "6497347c-4ba3-41ec-8a6a-f347edab7085";
+    if (existing && !(textGateFailed && previousRevision == null) && !usePreparedDraft &&
+      !reuseApprovedEnglish && !fixChineseHallmark) return existing;
 
     const [active] = await tx
       .select({ id: renderJobs.id })
@@ -84,15 +94,20 @@ export async function createLocalizedRenderJob(input: {
       .limit(1);
     if (active) throw new RenderRequestError("別の完成動画を作成中です。完了後に操作してください");
 
-    const renderInput = buildLocalizationInput(
+    const renderInput = reuseApprovedEnglish && previousInput ? previousInput : buildLocalizationInput(
       snapshot!,
       source.render.id,
       input.language,
       targetSeconds,
       input.developmentValidation,
     );
-    if (input.developmentValidation && renderInput.localization)
-      renderInput.localization.translationGateRevision = usePreparedDraft ? 3 : 2;
+    if (input.developmentValidation && renderInput.localization) {
+      renderInput.localization.translationGateRevision = reuseApprovedEnglish || fixChineseHallmark ? 4 : usePreparedDraft ? 3 : 2;
+      if (reuseApprovedEnglish && existing) {
+        renderInput.localization.reviewedTextFromRenderId = existing.render.id;
+        renderInput.localization.translationUsd = 0;
+      }
+    }
     const [latest] = await tx
       .select({ version: max(finalRenders.version) })
       .from(finalRenders)

@@ -116,7 +116,8 @@ export async function processFinalRenderJob(
   let workDir: string | undefined;
   try {
     workDir = await mkdtemp(path.join(tmpdir(), "power-watch-render-"));
-    if (renderInput.localization) {
+    const reuseReviewedText = developmentValidation && Boolean(renderInput.localization?.reviewedTextFromRenderId);
+    if (renderInput.localization && !reuseReviewedText) {
       stage = "translation";
       const prepared = jaegerV20ReviewDraft(renderInput);
       const drafted = prepared ? null : await (dependencies.translate ?? translateRender)(renderInput);
@@ -204,6 +205,8 @@ export async function processFinalRenderJob(
       )
       .orderBy(desc(audioRecords.createdAt))
       .limit(1);
+    if (reuseReviewedText && (!cachedAudio?.objectKey || cachedAudio.alignment?.source !== "provider"))
+      throw new Error("LOCALIZATION_NARRATION_ASSET_MISSING");
     if (cachedAudio?.objectKey) {
       audioId = cachedAudio.id;
       const audioUrl = await dependencies.sign(cachedAudio.objectKey, 15 * 60);
